@@ -75,6 +75,19 @@ class PcRgbTests(unittest.TestCase):
             self.assertEqual(self.last_colours(d), [(255, 0, 0)] * 5)
         self.devs[0].set_mode.assert_not_called()
 
+    def test_per_led_effect_writes_the_count_reported_by_each_module(self):
+        self.devs.extend([device(4, 1, 'ENE DRAM', address='0x72'),
+                          device(5, 1, 'ENE DRAM', address='0x73')])
+        self.devs[1].leds = [None] * 12
+        self.devs[3].leds = [None] * 5
+        selection = {'mode': 'effect', 'effect': 'led_static',
+                     'led_colours': {'0x71': ['#ff0000'] * 11 + ['#00ffff']}}
+        self.pc.apply_selection(selection, (1,))
+        self.pc.ram._send(0)
+        self.assertEqual(self.pc.ram.led_counts, {'0x70': 5, '0x71': 12, '0x72': 5, '0x73': 5})
+        self.assertEqual(self.last_colours(self.devs[1]), [(0, 255, 255)] + [(255, 0, 0)] * 11)
+        self.assertEqual(len(self.last_colours(self.devs[3])), 5)
+
     def test_restore_redetects_missing_ram_and_refreshes_device_indices(self):
         self.client.devices = [self.devs[0]]
         board = device(1, 0, 'ASUS TUF B550M-PLUS')

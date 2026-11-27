@@ -292,17 +292,18 @@ def stick_address(device):
     return match.group(0).lower() if match else location or str(getattr(device, 'id', ''))
 
 
-def stick_colours(sticks, ordered, t, led=False, inputs=None, detected=None):
-    """{endereço: [rgb × 5]}: pentes com a mesma seleção (grupo) animam juntos,
+def stick_colours(sticks, ordered, t, led=False, inputs=None, detected=None, led_counts=None):
+    """{endereço: [rgb por LED]}: pentes com a mesma seleção (grupo) animam juntos,
     na ordem de `ordered`. sticks: endereço → {'sel', 'on', 'group'}.
     led=True: cores ajustadas para o LED (a prévia usa as da tela)."""
     out, groups = {}, {}
+    counts = led_counts or {}
     for a in ordered:
         st = sticks.get(a)
         if st is None:
             continue
         if not st['on']:
-            out[a] = [(0, 0, 0)] * LEDS_PER_STICK
+            out[a] = [(0, 0, 0)] * counts.get(a, LEDS_PER_STICK)
         else:
             groups.setdefault(st['group'], []).append(a)
     if detected is None:
@@ -310,12 +311,15 @@ def stick_colours(sticks, ordered, t, led=False, inputs=None, detected=None):
     for members in groups.values():
         sel = sticks[members[0]]['sel']
         effect = effect_of(sel)
+        sizes = [counts.get(a, LEDS_PER_STICK) for a in members]
         if memory_effect_available(effect, detected, len(members)):
-            rows = frame(sel, t, sticks=len(members), inputs=inputs)
+            palette = sel.get('led_colours') or {}
+            rows = frame(sel, t, sticks=len(members), leds=sizes, inputs=inputs,
+                         palettes=[palette.get(a) or () for a in members] if palette else None)
         else:
-            rows = [[(0, 0, 0)] * LEDS_PER_STICK for _ in members]
+            rows = [[(0, 0, 0)] * size for size in sizes]
         for a, row in zip(members, rows):
-            if led and effect == 'brick_breaker':
+            if led and (effect in REQUIRED_STICKS or effect in ('matrix', 'audio', 'screen')):
                 # A animação usa a base como origem, mas o pente enumera seus LEDs pelo topo.
                 row = reversed(row)
             out[a] = [led_rgb(sel, rgb) for rgb in row] if led else row
@@ -334,6 +338,7 @@ class RamAnimator:
     def __init__(self, pc, inputs=None):
         self.pc = pc
         self.inputs = inputs
+        self.led_counts = {}
         self.order = []          # endereços na ordem da pessoa (posição 1, 2, 3, 4)
         self.sticks = {}         # endereço → {'sel': {...}, 'on': bool, 'group': int}
         self._group = 0
@@ -355,7 +360,12 @@ class RamAnimator:
                 after = [(d.id, stick_address(d), int(d.type)) for d in client.devices]
                 if before != after:
                     self.pc._modes.clear()
-            return self.order_known([stick_address(d) for d in self.pc._targets(client, (1,))])
+            previous = self.led_counts
+            found = self._inventory(self.pc._targets(client, (1,)))
+            with self._cond:
+                if previous != self.led_counts and self.sticks:
+                    self._touch()
+            return found
         return self.pc._run(read, launch=launch)
 
     def resolve(self, positions, refresh=False):
@@ -456,16 +466,16 @@ class RamAnimator:
 
     # ---- cálculo (puro, testável)
     def colours(self, t, ordered):
-        """{endereço: [rgb × 5]} para o instante t."""
+        """{endereço: [rgb por LED]} para o instante t."""
         if self.solo is not None:
-            return {a: [(255, 255, 255) if a == self.solo else (0, 0, 0)] * LEDS_PER_STICK
+            return {a: [(255, 255, 255) if a == self.solo else (0, 0, 0)] * self.led_counts.get(a, LEDS_PER_STICK)
                     for a in ordered}
         samples = self.inputs() if self.inputs is not None else None
-        out = stick_colours(self.sticks, ordered, t, led=True, inputs=samples)
+        out = stick_colours(self.sticks, ordered, t, led=True, inputs=samples, led_counts=self.led_counts)
         for a, until in list(self._flash.items()):
             if until > t:
                 on = int((until - t) * 6) % 2 == 0
-                out[a] = [(255, 255, 255) if on else (0, 0, 0)] * LEDS_PER_STICK
+                out[a] = [(255, 255, 255) if on else (0, 0, 0)] * self.led_counts.get(a, LEDS_PER_STICK)
             else:
                 del self._flash[a]
                 self._dirty = True  # volta ao estado normal do pente
@@ -518,12 +528,12 @@ class RamAnimator:
                     pass
                 sticks = self.pc._targets(self.pc._connect(), (1,))
             devices = {stick_address(d): d for d in sticks}
-            ordered = self.order_known(list(devices))
+            ordered = self._inventory(sticks)
             with self._cond:
                 frame_colours = self.colours(t, ordered)
             for a, rgbs in frame_colours.items():
                 d = devices.get(a)
-                if d is None:
+                if d is None or not rgbs:
                     continue
                 if self.pc._modes.get(d.id) != 'direct-sw':
                     direct = pick_mode(d, ['Direct'])
@@ -533,6 +543,11 @@ class RamAnimator:
                     self.pc._modes[d.id] = 'direct-sw'
                 d.set_colors([colour_cls(*(round(c) for c in rgb)) for rgb in rgbs], fast=True)
         self.pc._run(action)
+
+    def _inventory(self, devices):
+        self.led_counts = {stick_address(device): len(device.leds) if hasattr(device, 'leds') else LEDS_PER_STICK
+                           for device in devices}
+        return self.order_known(self.led_counts)
 
     def order_known(self, found):
         detected = set(found)

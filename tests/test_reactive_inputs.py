@@ -11,9 +11,10 @@ class AudioMeterTests(unittest.TestCase):
         meter = AudioMeter(rate, 2)
         tone = array('h', (int(3500 * math.sin(math.tau * 60 * (i // 2) / rate))
                            for i in range(4800))).tobytes()
-        bass, mid, treble = meter.measure(tone)
-        self.assertGreater(bass, mid)
-        self.assertGreater(mid, treble)
+        bass, low_mid, high_mid, treble = meter.measure(tone)
+        self.assertGreater(bass, low_mid)
+        self.assertGreater(low_mid, high_mid)
+        self.assertGreater(high_mid, treble)
         for _ in range(24):
             latest = meter.measure(bytes(len(tone)))
         self.assertLess(max(latest), 0.01)

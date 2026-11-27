@@ -188,13 +188,21 @@ estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga 
   segundo), por isso ficam em ordem e sincronizados. A prévia da janela mostra o
   mesmo efeito, no mesmo ritmo; o ícone da barra fica fixo, na cor escolhida.
 - Em **Memórias → Efeitos → Fluidos**, escolha **Aurora**, **Algodão-doce**, **Pôr do sol neon**,
-  **Mar profundo**, **Opala**, **Maré lunar**, **Âmbar e mel** ou **Jardim de jade**.
+  **Mar profundo**, **Opala**, **Maré lunar**, **Âmbar e mel**, **Jardim de jade** ou
+  **Crepúsculo**.
   A barra **Velocidade** ajusta o ritmo de 0% (mais lento) a 100% (mais rápido).
-- Em **Memórias → Efeitos → 4 pentes**, **Quebra-blocos** mostra uma bola rebatendo
-  e apagando blocos nos LEDs. A animação automática requer quatro pentes reconhecidos
-  pelo OpenRGB, com os quatro selecionados. Com menos pentes, o cartão fica indisponível.
+- Em **Memórias → Efeitos → 4 pentes**, a aba **Movimento** reúne **Quebra-blocos**,
+  **Teletransporte**, **Tensão**, **Contagem regressiva**, **Ritmo**, **Visor** e **Radar**.
+  A aba **Fluidos** reúne **Chama**, **Plasma**, **Espiral**, **Ondas de água** e **Fogo realista**.
+  Essas opções exigem quatro pentes reconhecidos pelo OpenRGB, todos selecionados.
+- Na aba **Por LED**, escolha **Por LED Estático** ou **Por LED Respiração** e clique
+  em **Editar cores por LED**. As cores ficam salvas e são compartilhadas pelos dois modos.
+  A quantidade depende dos LEDs que o OpenRGB disponibiliza em cada pente. Quatro pentes
+  com 12 LEDs endereçáveis cada exibem 48 posições no editor.
+- Em **Temáticos**, **Matrix** usa a cor escolhida para a chuva digital.
 - **Ambilight** acompanha as cores da tela principal. **Equalizador** usa a saída de áudio
-  padrão do Windows e mostra graves, médios e agudos nos pentes. A tela e o áudio são
+  padrão do Windows e distribui graves, médios-graves, médios-agudos e agudos entre
+  os quatro pentes quando todos estão selecionados. A tela e o áudio são
   processados localmente enquanto os efeitos estão em uso, sem gravar imagens ou áudio.
 - **Termômetro** usa a maior temperatura disponível entre CPU e GPU no
   [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor).

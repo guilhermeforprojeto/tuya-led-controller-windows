@@ -32,31 +32,34 @@ def screen_input():
 
 
 class AudioMeter:
-    """Três bandas e queda gradual, com amostras PCM do WASAPI loopback."""
+    """Quatro bandas e queda gradual, com amostras PCM do WASAPI loopback."""
     def __init__(self, rate, channels):
         self.channels = channels
         self.bass_factor = 1 - math.exp(-math.tau * 155 / rate)
-        self.mid_factor = 1 - math.exp(-math.tau * 1800 / rate)
-        self.low = self.middle = 0.0
-        self.levels = (0.0, 0.0, 0.0)
+        self.mid_factor = 1 - math.exp(-math.tau * 720 / rate)
+        self.high_factor = 1 - math.exp(-math.tau * 3200 / rate)
+        self.low = self.middle = self.high = 0.0
+        self.levels = (0.0, 0.0, 0.0, 0.0)
 
     def measure(self, pcm):
         samples = array('h', pcm)
         count = len(samples) // self.channels
         if count == 0:
             return self.levels
-        bass = mid = treble = 0.0
-        low, middle = self.low, self.middle
+        bass = low_mid = high_mid = treble = 0.0
+        low, middle, high = self.low, self.middle, self.high
         for i in range(0, count * self.channels, self.channels):
             sample = sum(samples[i:i + self.channels]) / (32768 * self.channels)
             low += (sample - low) * self.bass_factor
             middle += (sample - middle) * self.mid_factor
+            high += (sample - high) * self.high_factor
             bass += low * low
-            mid += (middle - low) ** 2
-            treble += (sample - middle) ** 2
-        self.low, self.middle = low, middle
+            low_mid += (middle - low) ** 2
+            high_mid += (high - middle) ** 2
+            treble += (sample - high) ** 2
+        self.low, self.middle, self.high = low, middle, high
         levels = tuple(min(1.0, max(0.0, math.sqrt(energy / count) - 0.003) ** 0.60 * gain)
-                       for energy, gain in zip((bass, mid, treble), (3.2, 3.5, 4.2)))
+                       for energy, gain in zip((bass, low_mid, high_mid, treble), (3.2, 3.6, 4.0, 4.2)))
         self.levels = tuple(max(level, old * 0.76) for level, old in zip(levels, self.levels))
         return self.levels
 
@@ -85,7 +88,7 @@ def audio_input():
                     raise OSError('A saída de áudio mudou.')
                 sampled_at, levels = latest
                 if time.monotonic() - sampled_at > 0.25:
-                    return (0.0, 0.0, 0.0)
+                    return (0.0, 0.0, 0.0, 0.0)
                 return levels
 
             yield read

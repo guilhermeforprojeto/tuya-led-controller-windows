@@ -3,7 +3,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fx import frame, single, is_animated, led_rgb, PERIOD
 from pc_rgb import stick_colours
-from effects import (FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS,
+from effects import (FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS, REQUIRED_STICKS, STILL_EFFECTS,
                      memory_effect_available, speed_percent)
 
 
@@ -57,17 +57,16 @@ class FxTests(unittest.TestCase):
 
     def test_memory_presets_produce_distinct_animated_frames_and_respect_brightness(self):
         signatures = []
-        for key, *_ in MEMORY_EFFECTS:
-            if key in REACTIVE_EFFECTS:
-                continue
+        animated = [key for key, *_ in MEMORY_EFFECTS if key not in REACTIVE_EFFECTS | STILL_EFFECTS]
+        for key in animated:
             with self.subTest(effect=key):
                 selection = {'mode': 'effect', 'effect': key, 'speed': 55, 'brightness': 40}
                 frames = [frame(selection, t, 4) for t in (0, 0.75, 1.5, 2.25)]
                 self.assertTrue(any(item != frames[0] for item in frames[1:]))
                 self.assertTrue(all(0 <= channel <= 102 for item in frames for row in item
                                     for colour in row for channel in colour))
-                signatures.append(tuple(frames[0][0]))
-        self.assertEqual(len(set(signatures)), len(MEMORY_EFFECTS) - len(REACTIVE_EFFECTS))
+                signatures.append(tuple(tuple(row) for item in frames for row in item))
+        self.assertEqual(len(set(signatures)), len(animated))
 
     def test_fluid_effects_keep_smooth_transitions_at_maximum_speed(self):
         for key, *_ in FLUID_EFFECTS:
@@ -116,6 +115,36 @@ class FxTests(unittest.TestCase):
             self.assertEqual(hardware[address][0], led_rgb(selection, preview[address][-1]))
             self.assertEqual(hardware[address][-1], led_rgb(selection, preview[address][0]))
 
+    def test_four_stick_presets_require_all_detected_sticks(self):
+        for effect in REQUIRED_STICKS:
+            with self.subTest(effect=effect):
+                self.assertFalse(memory_effect_available(effect, 2))
+                self.assertFalse(memory_effect_available(effect, 4, 3))
+                self.assertFalse(memory_effect_available(effect, 5, 4))
+                self.assertTrue(memory_effect_available(effect, 4, 4))
+
+    def test_per_led_palette_keeps_colours_by_address_and_supports_twelve_leds(self):
+        counts = {'a': 5, 'b': 12, 'c': 5, 'd': 12}
+        palette = ['#264080'] + ['#ff0000'] * 10 + ['#22ffff']
+        selection = {'mode': 'effect', 'effect': 'led_static', 'brightness': 50,
+                     'led_colours': {'b': palette}}
+        sticks = {address: {'sel': selection, 'on': True, 'group': 1} for address in counts}
+        order = ['b', 'c', 'd', 'a']
+        preview = stick_colours(sticks, order, 0, led_counts=counts)
+        physical = stick_colours(sticks, order, 0, led=True, led_counts=counts)
+        self.assertEqual({address: len(row) for address, row in preview.items()}, counts)
+        self.assertEqual(physical['b'], list(reversed(preview['b'])))
+        self.assertEqual(preview['b'][0], (19, 32, 64))
+        self.assertEqual(preview['b'][-1], (17, 127.5, 127.5))
+        self.assertEqual(stick_colours(sticks, order, 1, led_counts=counts), preview)
+        self.assertFalse(is_animated(selection))
+        selection['effect'] = 'led_breath'
+        dim = stick_colours(sticks, order, 0, led_counts=counts)['b'][0]
+        lit = stick_colours(sticks, order, PERIOD['medium'] / 2, led_counts=counts)['b'][0]
+        self.assertLess(sum(dim), sum(lit))
+        self.assertEqual(lit, preview['b'][0])
+        self.assertTrue(is_animated(selection))
+
     def test_reactive_effects_use_their_inputs(self):
         selection = {'mode': 'effect'}
         screen = frame(dict(selection, effect='screen'), 0, 2,
@@ -126,12 +155,22 @@ class FxTests(unittest.TestCase):
         self.assertGreater(sum(audio[0][3]), 0)
         self.assertEqual(audio[0][-1], (0, 0, 0))
         self.assertEqual(audio[1][3], (0, 0, 0))
+        four_bands = frame(dict(selection, effect='audio'), 0, 4, leds=12,
+                           inputs={'audio': (0.0, 0.25, 0.50, 0.75)})
+        self.assertEqual([sum(any(led) for led in row) for row in four_bands], [0, 3, 6, 9])
         thermometer = dict(selection, effect='thermometer')
         self.assertEqual(single(thermometer, 1), (0, 0, 0))
         cold = frame(thermometer, 0, inputs={'thermometer': ('CPU', 32)})[0][0]
         hot = frame(thermometer, 0, inputs={'thermometer': ('GPU', 91)})[0][0]
         self.assertGreater(cold[2], cold[0])
         self.assertGreater(hot[0], hot[2])
+
+    def test_matrix_accepts_a_custom_colour(self):
+        selection = {'mode': 'effect', 'effect': 'matrix'}
+        default = frame(selection, 1, 4)
+        custom = frame(dict(selection, colour='#ff0000'), 1, 4)
+        self.assertTrue(all(g > r for row in default for r, g, _ in row))
+        self.assertTrue(all(r > 0 and g == b == 0 for row in custom for r, g, b in row))
 
     def test_groups_and_off(self):
         red = {'mode': 'colour', 'colour': '#ff0000'}

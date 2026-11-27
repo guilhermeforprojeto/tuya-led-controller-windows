@@ -12,8 +12,8 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 from fx import is_animated as fx_animated, rgb_to_hex, single as fx_single
-from effects import (EFFECTS, FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS,
-                     REQUIRED_STICKS, memory_effect_available)
+from effects import (EFFECTS, FLUID_EFFECTS, MEMORY_EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS,
+                     REQUIRED_STICKS, STILL_EFFECTS, memory_effect_available)
 from palettes import FAVOURITES, name_for
 from shapes import concentric, squircle_points
 
@@ -228,6 +228,12 @@ EFFECT_GROUPS = (
     ('themed', 'Temáticos', ('cyberpunk', 'stars', 'matrix', 'fire')),
     ('four', '4 pentes', tuple(key for key, count in REQUIRED_STICKS.items() if count == 4)),
 )
+FOUR_FLUIDS = frozenset(('flame', 'plasma', 'spiral', 'water_ripples', 'realistic_fire'))
+FOUR_STICK_GROUPS = (
+    ('motion', 'Movimento', tuple(key for key in REQUIRED_STICKS if key not in FOUR_FLUIDS | PER_LED_EFFECTS)),
+    ('organic', 'Fluidos', tuple(key for key in REQUIRED_STICKS if key in FOUR_FLUIDS)),
+    ('led', 'Por LED', tuple(key for key in REQUIRED_STICKS if key in PER_LED_EFFECTS)),
+)
 EFFECT_SWATCHES = {
     'static': ('#ad88fc', '#ad88fc', '#ad88fc'),
     'breathing': ('#503577', '#ae81f3', '#503577'),
@@ -244,6 +250,7 @@ EFFECT_SWATCHES = {
     'moon_tide': ('#314384', '#2470e9', '#c1dcff'),
     'amber': ('#a43f16', '#ee711b', '#ffda65'),
     'jade': ('#2d7756', '#23b25a', '#baf468'),
+    'twilight': ('#30255c', '#914276', '#e07227'),
     'screen': ('#ff9d78', '#a491fa', '#76dcf8'),
     'audio': ('#44e2b8', '#79afea', '#fa82b3'),
     'thermometer': ('#65b4ff', '#79e5af', '#ff8078'),
@@ -252,6 +259,19 @@ EFFECT_SWATCHES = {
     'matrix': ('#214d48', '#37a777', '#70e9a7'),
     'fire': ('#f36b6d', '#fb9c57', '#ffda89'),
     'brick_breaker': ('#40cdbe', '#ed53ac', '#fff5c8'),
+    'teleport': ('#253b85', '#56c0ff', '#aef0ff'),
+    'voltage': ('#394eff', '#7cb2ff', '#ebfaff'),
+    'countdown': ('#19de9b', '#ffaa48', '#ff6635'),
+    'rhythm': ('#3d2176', '#685ef1', '#ff5ca3'),
+    'visor': ('#4d101d', '#ff2340', '#ff7386'),
+    'radar': ('#154c3a', '#27b980', '#2df5ac'),
+    'flame': ('#8e1906', '#ec2a09', '#ffdb5e'),
+    'plasma': ('#8b29d8', '#f9448d', '#17d3cb'),
+    'spiral': ('#263b9e', '#26ddcb', '#e840b6'),
+    'water_ripples': ('#1a367f', '#2d8ccb', '#45d3f5'),
+    'realistic_fire': ('#651000', '#ff570c', '#ffe488'),
+    'led_static': ('#48bfe3', '#ac8bf5', '#f272aa'),
+    'led_breath': ('#474497', '#ac75ff', '#e79adf'),
 }
 
 
@@ -284,7 +304,7 @@ class EffectTile(PillButton):
         for index, color in enumerate(colors):
             x = 10 + index * 5
             self.create_line(x, y - 5, x, y + 5, fill=color, width=2, capstyle='round')
-        self.create_text(29, y, anchor='w', text=self.text,
+        self.create_text(29, y, anchor='w', text=self.text, width=max(1, w - 46),
                          fill=TEXT if self.enabled else MUTED, font=self.font)
         if self.selected and self.enabled:
             self.create_line(w - 16, y, w - 12, y + 3, w - 7, y - 3,
@@ -299,11 +319,15 @@ class EffectPicker(tk.Frame):
         self.on_layout = on_layout
         self.labels = {key: label for key, label, *_ in (*EFFECTS, *MEMORY_EFFECTS)}
         self.groups = {key: effects for key, _, effects in EFFECT_GROUPS}
+        self.four_groups = {key: effects for key, _, effects in FOUR_STICK_GROUPS}
         self.group = tk.StringVar(self, 'classic')
+        self.four_group = tk.StringVar(self, 'motion')
         self.ram = False
         self.detected = self.selected = 0
         self.categories = Segmented(self, self.group, [(key, name) for key, name, _ in EFFECT_GROUPS],
                                     height=34, font_size=8)
+        self.four_categories = Segmented(self, self.four_group, [(key, name) for key, name, _ in FOUR_STICK_GROUPS],
+                                         height=30, font_size=8)
         self.tiles = tk.Frame(self, bg=self.cget('bg'))
         self.tiles.pack(fill='x')
         self.hint = tk.Label(self, bg=self.cget('bg'), fg=MUTED, font=(FONT, 9),
@@ -311,6 +335,7 @@ class EffectPicker(tk.Frame):
         self.tiles.grid_columnconfigure((0, 1), weight=1, uniform='effect')
         self.buttons = {}
         self.group.trace_add('write', lambda *_: self._draw_group())
+        self.four_group.trace_add('write', lambda *_: self._draw_group() if self.group.get() == 'four' else None)
         trace = variable.trace_add('write', lambda *_: self._update_selection())
         self.bind('<Destroy>', lambda e: e.widget is self and variable.trace_remove('write', trace))
         self._draw_group()
@@ -326,6 +351,8 @@ class EffectPicker(tk.Frame):
             if self.ram:
                 self.categories.pack(fill='x', before=self.tiles, pady=(0, 8))
                 key = self.variable.get()
+                if key in REQUIRED_STICKS:
+                    self.four_group.set(next(group for group, effects in self.four_groups.items() if key in effects))
                 self.group.set(next((group for group, effects in self.groups.items() if key in effects), 'classic'))
             else:
                 self.categories.pack_forget()
@@ -334,7 +361,7 @@ class EffectPicker(tk.Frame):
         self._update_selection()
         self._notify_layout()
 
-    def _available(self, effect):
+    def available(self, effect):
         return effect not in REQUIRED_STICKS or (
             self.ram and memory_effect_available(effect, self.detected, self.selected))
 
@@ -342,10 +369,10 @@ class EffectPicker(tk.Frame):
         key = self.variable.get()
         for effect, button in self.buttons.items():
             button.selected = effect == key
-            button.enabled = self._available(effect)
+            button.enabled = self.available(effect)
             button.configure(takefocus=button.enabled, cursor='hand2' if button.enabled else 'arrow')
             button.redraw()
-        unavailable = next((effect for effect in self.buttons if not self._available(effect)), None)
+        unavailable = next((effect for effect in self.buttons if not self.available(effect)), None)
         if unavailable:
             required = REQUIRED_STICKS[unavailable]
             if self.detected == required:
@@ -365,7 +392,13 @@ class EffectPicker(tk.Frame):
             widget.destroy()
         self.buttons.clear()
         group = self.group.get()
-        for index, key in enumerate(self.groups[group]):
+        if group == 'four':
+            self.four_categories.pack(fill='x', before=self.tiles, pady=(0, 8))
+            choices = self.four_groups[self.four_group.get()]
+        else:
+            self.four_categories.pack_forget()
+            choices = self.groups[group]
+        for index, key in enumerate(choices):
             label = self.labels[key].partition(' · ')[0].partition(' / ')[0]
             button = EffectTile(self.tiles, label, lambda effect=key: self._choose(effect))
             button.effect = key
@@ -377,7 +410,7 @@ class EffectPicker(tk.Frame):
         self._notify_layout()
 
     def _choose(self, effect):
-        if self._available(effect):
+        if self.available(effect):
             self.variable.set(effect)
 
     def _notify_layout(self):
@@ -711,10 +744,10 @@ PALETTE = FAVOURITES[:7]
 RAINBOW = ['#ff4040', '#ffb040', '#f0f040', '#40e080', '#40a0ff', '#b060ff']
 
 
-def section(parent, title, value=None):
+def section(parent, title, value=None, *, top_gap=18):
     """Título de seção (e um valor à direita, se houver)."""
     row = tk.Frame(parent, bg=parent.cget('bg'))
-    row.pack(fill='x', pady=(18, 6))
+    row.pack(fill='x', pady=(top_gap, 6))
     tk.Label(row, text=title, bg=row.cget('bg'), fg=TEXT_2, font=(FONT, 10, 'bold')).pack(side='left')
     right = None
     if value is not None:
@@ -791,11 +824,70 @@ class PanelViewport(tk.Frame):
             self.canvas.yview_moveto((self.canvas.canvasy(0) + delta) / self.body.winfo_reqheight())
 
 
+class LedPaletteWindow:
+    """Editor de cores por pente, do LED da base para o do topo."""
+    def __init__(self, parent, layout, saved, fallback, pick_colour, save):
+        self.window = window = tk.Toplevel(parent, bg=BG)
+        window.title('Cores por LED')
+        window.transient(parent)
+        window.minsize(420, 300)
+        window.geometry('550x440')
+        window.bind('<Escape>', lambda _: window.destroy())
+        self.draft = {}
+
+        shell = tk.Frame(window, bg=BG, padx=16, pady=14)
+        shell.pack(fill='both', expand=True)
+        tk.Label(shell, text='Cores por LED', bg=BG, fg=TEXT, font=(DISPLAY, 15, 'bold')).pack(anchor='w')
+        total = sum(count for _, count in layout)
+        tk.Label(shell, text=f'{total} LEDs detectados. O LED 1 fica na base de cada pente.',
+                 bg=BG, fg=MUTED, wraplength=360, justify='left', font=(FONT, 9)).pack(anchor='w', pady=(2, 12))
+
+        footer = tk.Frame(shell, bg=BG)
+        footer.pack(side='bottom', fill='x', pady=(12, 0))
+        PillButton(footer, 'Cancelar', window.destroy, height=38).pack(side='left', expand=True, fill='x', padx=(0, 4))
+
+        def finish():
+            save(self.draft)
+            window.destroy()
+
+        PillButton(footer, 'Salvar e aplicar', finish, height=38, fill=ACCENT,
+                   hover=ACCENT_HOVER, fg=ACCENT_TEXT).pack(side='left', expand=True, fill='x', padx=(4, 0))
+
+        viewport = PanelViewport(shell)
+        viewport.pack(fill='both', expand=True)
+        columns = min(12, max(count for _, count in layout))
+        for number, (address, count) in enumerate(layout, start=1):
+            existing = saved.get(address) or []
+            colours = self.draft[address] = [existing[i] if i < len(existing) else fallback for i in range(count)]
+            section(viewport.body, f'Pente {number}', f'{count} LEDs', top_gap=10)
+            row = tk.Frame(viewport.body, bg=BG)
+            row.pack(fill='x')
+            row.grid_columnconfigure(tuple(range(columns)), weight=1, uniform='led')
+
+            def paint(button, colour):
+                button.colours.update(fill=colour, hover=mix(colour, BG, 0.18),
+                                      fg=BG if _luma(colour) > 0.55 else '#ffffff')
+                button.redraw()
+
+            def edit(index, values, button):
+                def chosen(colour):
+                    values[index] = colour
+                    paint(button, colour)
+                pick_colour(window, values[index], chosen)
+
+            for index, colour in enumerate(colours):
+                button = PillButton(row, str(index + 1), None, radius=7, height=30, font=(FONT, 8, 'bold'))
+                button.command = lambda i=index, values=colours, b=button: edit(i, values, b)
+                paint(button, colour)
+                y, x = divmod(index, columns)
+                button.grid(row=y, column=x, sticky='ew', padx=(0, 4), pady=(0, 4))
+
+
 def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflicts,
                 ram=None):
     """v: namespace com as variáveis Tk (target, mode, colour, brightness,
     temperature, effect, speed, pc_sync, power, status, warning_short, sticks,
-    stick_count). ram: preview(t, sel, posições) → [[rgb×5] por pente] e
+    stick_count). ram: preview(t, sel, posições) → [lista de cores por pente] e
     open_order() para escolher a ordem dos pentes."""
     memory_effects = [*effects, *MEMORY_EFFECTS]
     effect_info = {key: (name, colour) for key, name, colour, _ in memory_effects}
@@ -887,6 +979,8 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     effect_tools = tk.Frame(tools, bg=BG)
     effect_picker = EffectPicker(effect_tools, v.effect)
     effect_picker.pack(fill='x', pady=(10, 0))
+    edit_leds = PillButton(effect_tools, 'Editar cores por LED', lambda: ram.edit_leds() if ram else None,
+                          height=36)
     source_hint = label(effect_tools, textvariable=v.source_status, fg=MUTED, font=(FONT, 9),
                         justify='left', wraplength=420)
     speed_tools = tk.Frame(effect_tools, bg=BG)
@@ -965,7 +1059,9 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                 for k, rgb in enumerate(reversed(row)):  # LED 1 embaixo, como no pente
                     y = top + 4 + k * step + step / 2
                     c = rgb_to_hex(rgb)
-                    preview.create_oval(x + 3, y - 4, x + 11, y + 4, fill=c, outline='', tags='led')
+                    radius = max(1.25, min(4, step * 0.43))
+                    preview.create_oval(x + 7 - radius, y - radius, x + 7 + radius, y + radius,
+                                        fill=c, outline='', tags='led')
                 preview.create_text(x + 7, h - 12, text=str(i + 1), tags='led',
                                     fill=ACCENT_SOFT if chosen else MUTED,
                                     font=(FONT, 8, 'bold' if chosen else 'normal'))
@@ -1031,13 +1127,18 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                     widget.pack_forget()
                 if reactive:
                     source_hint.pack(fill='x', pady=(6, 0))
-                elif v.effect.get() != 'static':
+                elif v.effect.get() not in STILL_EFFECTS:
                     speed_tools.pack(fill='x')
             if mode == 'white':
                 white_tools.pack(fill='x')
             elif mode == 'colour' or effect_colour:
                 colour_tools.pack(fill='x')
         effect_picker.set_ram(sticks_mode(), v.detected_sticks.get(), v.sticks.get())
+        if mode == 'effect' and v.effect.get() in PER_LED_EFFECTS and effect_picker.available(v.effect.get()):
+            if not edit_leds.winfo_manager():
+                edit_leds.pack(fill='x', pady=(8, 0))
+        else:
+            edit_leds.pack_forget()
         if sticks_mode():
             stick_box.pack(fill='x', before=power_row, pady=(12, 0))
             detected = v.detected_sticks.get()

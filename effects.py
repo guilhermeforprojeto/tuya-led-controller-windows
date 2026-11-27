@@ -23,6 +23,24 @@ FLUID_EFFECTS = [
     ('moon_tide', 'Maré lunar', False, []),
     ('amber', 'Âmbar e mel', False, []),
     ('jade', 'Jardim de jade', False, []),
+    ('twilight', 'Crepúsculo', False, []),
+]
+
+FOUR_STICK_EFFECTS = [
+    ('brick_breaker', 'Quebra-blocos', False, []),
+    ('teleport', 'Teletransporte', False, []),
+    ('voltage', 'Tensão', False, []),
+    ('countdown', 'Contagem regressiva', False, []),
+    ('rhythm', 'Ritmo', False, []),
+    ('visor', 'Visor', False, []),
+    ('radar', 'Radar', False, []),
+    ('flame', 'Chama', False, []),
+    ('plasma', 'Plasma', False, []),
+    ('spiral', 'Espiral', False, []),
+    ('water_ripples', 'Ondas de água', False, []),
+    ('realistic_fire', 'Fogo realista', False, []),
+    ('led_static', 'Por LED Estático', False, []),
+    ('led_breath', 'Por LED Respiração', False, []),
 ]
 
 MEMORY_EFFECTS = [
@@ -32,12 +50,14 @@ MEMORY_EFFECTS = [
     ('thermometer', 'Termômetro · CPU/GPU', False, []),
     ('cyberpunk', 'Cyberpunk', False, []),
     ('stars', 'Noite estrelada', False, []),
-    ('matrix', 'Matrix · Chuva digital', False, []),
+    ('matrix', 'Matrix · Chuva digital', True, []),
     ('fire', 'Fogo / Lava', False, []),
-    ('brick_breaker', 'Quebra-blocos · 4 pentes', False, []),
+    *FOUR_STICK_EFFECTS,
 ]
 REACTIVE_EFFECTS = frozenset(('screen', 'audio', 'thermometer'))
-REQUIRED_STICKS = {'brick_breaker': 4}
+PER_LED_EFFECTS = frozenset(('led_static', 'led_breath'))
+STILL_EFFECTS = frozenset(('static', 'led_static'))
+REQUIRED_STICKS = {key: 4 for key, *_ in FOUR_STICK_EFFECTS}
 
 
 def memory_effect_available(effect, detected, selected=None):

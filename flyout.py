@@ -8,7 +8,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from effects import REACTIVE_EFFECTS, speed_percent
+from effects import PER_LED_EFFECTS, REACTIVE_EFFECTS, STILL_EFFECTS, speed_percent
 from interface import (BG, TEXT, MUTED, ACCENT, FONT, DISPLAY, PillButton,
                        ChipGrid, EffectPicker, Segmented, Slider, StickChips, Swatches,
                        section, warning_banner)
@@ -233,6 +233,9 @@ class TrayFlyout:
 
         self.effect = tk.StringVar(win)
         self.effect_picker = EffectPicker(controls, self.effect, on_layout=self._request_fit)
+        self.edit_leds = PillButton(controls, 'Editar cores por LED', self._then(ctx.edit_leds), height=34)
+        self.matrix_colour = PillButton(controls, 'Cor da chuva', self._then(
+            lambda: ctx.pick_colour('ram', self._positions('ram'), 'matrix')), height=34)
         self.speed_controls = tk.Frame(controls, bg=BG)
         self.speed_value = section(self.speed_controls, 'Velocidade', '')
         self.speed = tk.IntVar(win, 50)
@@ -245,8 +248,8 @@ class TrayFlyout:
         self.speed.trace_add('write', lambda *_: self._slider_changed('speed', self.speed, self.speed_value))
         self.effect.trace_add('write', self._effect_changed)
         self.target.trace_add('write', self._target_changed)
-        ctx.sticks.trace_add('write', lambda *_: self._update_effect_availability())
-        ctx.detected_sticks.trace_add('write', lambda *_: self._update_effect_availability())
+        ctx.sticks.trace_add('write', lambda *_: self._layout())
+        ctx.detected_sticks.trace_add('write', lambda *_: self._layout())
         self.view.trace_add('write', lambda *_: self._layout() if not self._syncing else None)
 
         label(box, textvariable=ctx.status, wraplength=300, justify='left',
@@ -329,10 +332,20 @@ class TrayFlyout:
         else:
             self.effect_picker.pack_forget()
             self.colour_controls.pack(fill='x')
-        if self.view.get() == 'effect' and self.effect.get() not in REACTIVE_EFFECTS | {'', 'static'}:
+        if self.view.get() == 'effect' and self.effect.get() not in REACTIVE_EFFECTS | STILL_EFFECTS | {''}:
             self.speed_controls.pack(fill='x')
         else:
             self.speed_controls.pack_forget()
+        if (self.view.get() == 'effect' and self.effect.get() in PER_LED_EFFECTS
+                and self.effect_picker.available(self.effect.get())):
+            if not self.edit_leds.winfo_manager():
+                self.edit_leds.pack(fill='x', pady=(8, 0))
+        else:
+            self.edit_leds.pack_forget()
+        if self.view.get() == 'effect' and self.target.get() == 'ram' and self.effect.get() == 'matrix':
+            self.matrix_colour.pack(fill='x', pady=(8, 0))
+        else:
+            self.matrix_colour.pack_forget()
         self._request_fit()
 
     def _sync(self, reset_view=False):

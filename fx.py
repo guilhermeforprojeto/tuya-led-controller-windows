@@ -7,7 +7,8 @@ no mesmo ritmo. Os efeitos andam na ordem dos pentes (1 → 2 → 3 → 4).
 import colorsys
 import math
 
-from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS, memory_effect_available, speed_percent
+from effects import (MEMORY_EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS, REQUIRED_STICKS,
+                     STILL_EFFECTS, memory_effect_available, speed_percent)
 
 LEDS_PER_STICK = 5
 WARM = (255, 186, 107)
@@ -16,12 +17,15 @@ COLD = (205, 228, 255)
 # Duração de um ciclo, em segundos, por velocidade.
 PERIOD = {'slow': 4.0, 'medium': 2.4, 'fast': 1.2}
 MEMORY_KEYS = frozenset(key for key, *_ in MEMORY_EFFECTS)
-ANIMATED = {'breathing', 'flashing', 'rainbow', 'cycle', 'chase', 'flicker'} | MEMORY_KEYS
+ANIMATED = ({'breathing', 'flashing', 'rainbow', 'cycle', 'chase', 'flicker'} | MEMORY_KEYS) - STILL_EFFECTS
 
 AURORA = ((0, 225, 245), (20, 75, 255), (126, 31, 247), (241, 35, 165))
 COTTON = ((152, 211, 255), (205, 181, 255), (255, 163, 208), (255, 207, 229))
 SUNSET = ((255, 124, 12), (255, 36, 102), (202, 12, 132), (63, 12, 148))
 OPAL = ((112, 195, 209), (170, 167, 238), (241, 167, 186), (239, 214, 169))
+TWILIGHT = ((6, 14, 49), (57, 25, 96), (162, 50, 84), (224, 114, 39), (51, 30, 88))
+PLASMA = ((28, 10, 104), (139, 41, 216), (249, 68, 141), (23, 211, 203))
+VORTEX = ((20, 37, 124), (38, 221, 203), (232, 64, 182), (111, 49, 234))
 # Cada quadro tem quatro colunas (pentes) e cinco linhas (LEDs de baixo para cima).
 BRICK_TARGETS = ((1, 3), (3, 3), (0, 3), (2, 3), (3, 4), (1, 4), (2, 4), (0, 4))
 PADDLE_LANDINGS = (0.4, 2.8, 1.9, 0.25, 2.65, 0.8, 2.3, 1.4, 0.4)
@@ -72,7 +76,7 @@ def _period(speed):
     return PERIOD['medium'] + (PERIOD['fast'] - PERIOD['medium']) * (value - 1)
 
 
-def _brick_breaker(clock, leds):
+def _brick_breaker(clock, led_counts):
     """Trajetória original em loop, com rebatidas e blocos que somem ao contato."""
     scene = (clock * 1.65) % (len(BRICK_TARGETS) + 1)
     shot = int(scene)
@@ -90,7 +94,7 @@ def _brick_breaker(clock, leds):
         ball_y += (target_y - ball_y) * (1 - abs(1 - progress * 2))
 
     board = []
-    for column in range(4):
+    for column, leds in enumerate(led_counts):
         row = []
         for led in range(leds):
             y = led * 4 / max(1, leds - 1)
@@ -113,6 +117,87 @@ def _brick_breaker(clock, leds):
             row.append(rgb)
         board.append(row)
     return board
+
+
+def _clamp(value):
+    return min(1, max(0, value))
+
+
+def _four_stick_colour(effect, clock, x, y, stick):
+    if effect == 'teleport':
+        instant = clock * 2.3
+        jump = int(instant)
+        phase = instant % 1
+        destination = (0, 2, 1, 3)[jump % 4]
+        previous = (0, 2, 1, 3)[(jump - 1) % 4]
+        glow = (1 - _clamp(phase * 3)) * 0.35 if stick == previous else 0.0
+        if stick == destination:
+            glow = (0.55 + 0.45 * _wave(y * 0.36 - phase)) * (1 - 0.65 * phase)
+        return _mix((3, 9, 29), (86, 192, 255), glow)
+    if effect == 'voltage':
+        sweep = (clock * 0.92) % 1
+        arc = 0.5 + 0.30 * math.sin(math.tau * (x * 0.94 - clock * 1.18))
+        arc += 0.09 * math.sin(math.tau * (x * 2.7 + clock * 0.9))
+        field = _wave(x * 0.5 - sweep) * _clamp(1 - abs(y - arc) * 2.45)
+        return _mix((8, 15, 47), _mix((57, 111, 255), (235, 250, 255), field ** 2), field)
+    if effect == 'countdown':
+        progress = (clock / 3.4) % 1
+        units = 4 * (progress / 0.32 if progress < 0.32 else (1 - progress) / 0.68)
+        filled = _clamp((units - stick - y) * 4 + 0.8)
+        colour = _mix((25, 222, 155), (255, 102, 53), 1 - units / 4)
+        return _mix((5, 15, 26), colour, filled)
+    if effect == 'rhythm':
+        beat = clock * 2.12 - x * 0.30 - y * 0.11
+        kick = _wave(beat) ** 7
+        echo = 0.40 * _wave(beat * 2 + 0.16) ** 11
+        return _mix((22, 7, 53), _mix((104, 94, 241), (255, 92, 163), y), _clamp(kick + echo))
+    if effect == 'visor':
+        sweep = (clock * 0.82) % 1
+        head = _wave(sweep)
+        tail = _wave(sweep - 0.13)
+        trail = max(math.exp(-abs(x - head) * 8.7), 0.44 * math.exp(-abs(x - tail) * 5.4))
+        return _mix((20, 3, 12), (255, 35, 64), trail * (0.8 + 0.2 * _wave(y)))
+    if effect == 'radar':
+        dx, dy = x - 0.5, (y - 0.5) * 0.87
+        radius = math.hypot(dx, dy)
+        angle = math.atan2(dy, dx) / math.tau
+        trail = (clock * 0.62 - angle) % 1
+        sweep = max(0, 1 - trail * 3.7) ** 1.6
+        ring = 0.13 * _wave(radius * 3.9) ** 4
+        return _mix((3, 20, 18), (45, 245, 172), _clamp(sweep + ring))
+    if effect == 'flame':
+        wave = _wave(clock * 1.25 - y * 0.93 - x * 0.21)
+        warmth = _clamp(0.84 - 0.81 * y + 0.20 * wave)
+        return _mix((24, 3, 3), _mix((236, 42, 9), (255, 219, 94), warmth ** 2), 0.18 + 0.82 * warmth)
+    if effect == 'plasma':
+        flow = 0.34 * _wave(x * 1.3 + clock / 3.3)
+        flow += 0.36 * _wave(y * 1.25 - clock / 2.7)
+        flow += 0.25 * _wave((x + y) * 0.7 + clock / 4.6)
+        return _palette(PLASMA, flow + clock / 17)
+    if effect == 'spiral':
+        dx, dy = x - 0.5, y - 0.5
+        radius = math.hypot(dx, dy)
+        angle = math.atan2(dy, dx) / math.tau
+        phase = angle + radius * 1.8 - clock / 2.3
+        return _scale(_palette(VORTEX, phase), 0.63 + 0.37 * _wave(phase))
+    if effect == 'water_ripples':
+        age = (clock * 0.76) % 1
+        drop = math.floor(clock * 0.76)
+        origin_x = 0.18 + 0.64 * _noise(10, drop)
+        origin_y = 0.17 + 0.66 * _noise(11, drop)
+        distance = math.hypot(x - origin_x, y - origin_y)
+        ripple = _clamp(1 - abs(distance - age * 1.32) * 7.8) ** 2
+        wake = 0.37 * _clamp(1 - abs(distance - age * 1.32 + 0.23) * 8.9)
+        return _mix((5, 20, 64), (69, 211, 245), _clamp(ripple + wake) * _wave(age) ** 0.55)
+
+    # Brasas com altura e duração variadas, independentes por pente e estáveis entre quadros.
+    fire = _clamp(0.75 - 0.86 * y + 0.20 * _wave(clock * 2.2 - y * 1.3 + x * 0.8))
+    ignition = clock * (1.48 + stick * 0.13) + _noise(stick, 7)
+    cycle, age = int(ignition), ignition % 1
+    rise = age * (0.63 + 0.42 * _noise(stick, cycle))
+    spark = _clamp(1 - abs(y - rise) * 6.4) * _wave(age) * _noise(stick, cycle + 1)
+    embers = _mix((18, 2, 2), (255, 87, 12), fire)
+    return _mix(embers, (255, 228, 136), spark)
 
 
 def _memory_colour(effect, clock, x, y, stick, led, leds, sample):
@@ -145,6 +230,9 @@ def _memory_colour(effect, clock, x, y, stick, led, leds, sample):
         light = _wave(clock / 3.4 - x * 0.65 + y * 0.3)
         green = _mix((7, 43, 27), (35, 178, 90), leaves)
         return _mix(green, (186, 244, 104), 0.6 * leaves ** 2 * light)
+    if effect == 'twilight':
+        phase = clock / 6.4 - x * 0.55 + y * 0.17
+        return _palette(TWILIGHT, phase)
     if effect == 'cyberpunk':
         ray = _wave(clock * 2.2 - x * 0.8 + y * 0.22) ** 8
         return _mix((34, 3, 67), _mix((8, 121, 255), (255, 15, 168), _wave(clock / 2 + x)), ray)
@@ -159,7 +247,7 @@ def _memory_colour(effect, clock, x, y, stick, led, leds, sample):
         head = 1.26 - 1.64 * fall
         tail = y - head
         strength = max(0, 1 - tail * 2.75) if tail >= 0 else max(0, 1 + tail * leds)
-        return _mix((0, 8, 3), (35, 250, 117), strength)
+        return _mix(_scale(sample, 0.035), sample, strength)
     if effect == 'fire':
         flicker = clock * 5.0 + stick * 0.31 - y
         step = math.floor(flicker)
@@ -171,14 +259,17 @@ def _memory_colour(effect, clock, x, y, stick, led, leds, sample):
     if sample is None:
         return (0, 0, 0)
     if effect == 'screen':
-        row = sample[round(y * (len(sample) - 1))]
-        index = x * (len(row) - 1)
-        left = int(index)
-        return _mix(row[left], row[min(left + 1, len(row) - 1)], index - left)
+        height = y * (len(sample) - 1)
+        bottom = int(height)
+
+        def along(row):
+            index = x * (len(row) - 1)
+            left = int(index)
+            return _mix(row[left], row[min(left + 1, len(row) - 1)], index - left)
+
+        return _mix(along(sample[bottom]), along(sample[min(bottom + 1, len(sample) - 1)]), height - bottom)
     if effect == 'audio':
-        bass, mid, treble = sample
-        profile = (bass, mid, treble, mid)[stick % 4]
-        height = max(bass * 0.60, profile) * leds
+        height = max(sample[0] * 0.48, sample[stick % len(sample)]) * leds
         intensity = max(0, min(1, height - led))
         return _scale(_mix((0, 231, 177), (255, 58, 140), y), intensity)
     _, temperature = sample
@@ -218,7 +309,8 @@ def purify(rgb):
 def led_rgb(sel, rgb):
     """Ajuste final antes de mandar ao hardware. O modo Branco fica como está
     (as temperaturas já foram acertadas no próprio LED)."""
-    return rgb if sel.get('mode') == 'white' or effect_of(sel) in ('cotton_candy', 'opal') else purify(rgb)
+    effect = effect_of(sel)
+    return rgb if sel.get('mode') == 'white' or effect in PER_LED_EFFECTS | {'cotton_candy', 'opal'} else purify(rgb)
 
 
 def led_hex(sel):
@@ -242,32 +334,45 @@ def is_animated(sel):
     return effect_of(sel) in ANIMATED
 
 
-def frame(sel, t, sticks=1, leds=LEDS_PER_STICK, inputs=None):
+def frame(sel, t, sticks=1, leds=LEDS_PER_STICK, inputs=None, palettes=None):
     """Cores RGB (0–255) de cada LED: lista [pente][led], pentes na ordem."""
     level = max(0, min(100, sel.get('brightness', 100))) / 100
     colour = base_colour(sel)
     effect = effect_of(sel)
     period = _period(sel.get('speed', 'medium'))
+    counts = (leds,) * sticks if isinstance(leds, int) else leds
     if not memory_effect_available(effect, sticks):
-        return [[(0, 0, 0)] * leds for _ in range(sticks)]
+        return [[(0, 0, 0)] * count for count in counts]
     if effect == 'brick_breaker':
-        return [[_scale(rgb, level) for rgb in row] for row in _brick_breaker(t / period, leds)]
+        return [[_scale(rgb, level) for rgb in row] for row in _brick_breaker(t / period, counts)]
     phase = (t / period) % 1
     white = sel.get('white', 0)
-    sample = inputs.get(effect) if inputs else None
+    sample = (with_white(hex_to_rgb(sel.get('colour', '#23fa75')), white)
+              if effect == 'matrix' else (inputs or {}).get(effect))
 
     def _hue(h):  # arco-íris e cia. também respeitam o "branco na cor"
         return with_white(_pure_hue(h), white)
     out = []
-    for s in range(sticks):
+    for s, leds in enumerate(counts):
         row = []
+        palette = palettes[s] if palettes else ()
         for led in range(leds):
             # Posição ao longo do conjunto: pente inteiro + um pouco pelo LED.
             x = (s + led / max(1, leds) * 0.6) / max(1, sticks)
-            if effect in MEMORY_KEYS:
+            if effect in PER_LED_EFFECTS:
+                value = palette[led] if led < len(palette) else None
+                try:
+                    rgb = hex_to_rgb(value) if value else colour
+                except (TypeError, ValueError):
+                    rgb = colour
+                if effect == 'led_breath':
+                    rgb = _scale(rgb, 0.14 + 0.86 * _wave(phase - y_for_led(led, leds) * 0.12))
+            elif effect in REQUIRED_STICKS:
+                rgb = _four_stick_colour(effect, t / period, s / (sticks - 1), y_for_led(led, leds), s)
+            elif effect in MEMORY_KEYS:
                 # A primeira luz é a da base do pente. Uma barra isolada espelha o centro da tela.
                 horizontal = s / (sticks - 1) if sticks > 1 else 0.5
-                height = led / max(1, leds - 1)
+                height = y_for_led(led, leds)
                 position = horizontal if effect == 'screen' else x
                 rgb = _memory_colour(effect, t / period, position, height, s, led, leds, sample)
             elif effect == 'breathing':
@@ -294,6 +399,10 @@ def frame(sel, t, sticks=1, leds=LEDS_PER_STICK, inputs=None):
             row.append(_scale(rgb, level))
         out.append(row)
     return out
+
+
+def y_for_led(led, count):
+    return led / max(1, count - 1)
 
 
 def single(sel, t):

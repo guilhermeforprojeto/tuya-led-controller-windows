@@ -109,7 +109,7 @@ def main():
     from dialogs import ConflictsWindow, AutomationWindow
     from flyout import TrayFlyout, tray_icon_class
     from dialogs import StickOrderWindow
-    from fx import effect_of, led_hex, reactive_effects
+    from fx import LEDS_PER_STICK, effect_of, led_hex, reactive_effects
     from pc_rgb import stick_colours
     from reactive_inputs import ReactiveInputs
     from colour_picker import ColourPicker
@@ -166,7 +166,7 @@ def main():
     listener = SessionListener(lambda: config.get('led_off_shutdown', False), shutdown_off, log)
     root = tk.Tk()
     root.title('Controle LED · PC')
-    from interface import setup_theme, build_panel, build_menu
+    from interface import LedPaletteWindow, setup_theme, build_panel, build_menu
     setup_theme(root)
     frame = ttk.Frame(root, padding=18)
     frame.pack(fill='both', expand=True)
@@ -180,7 +180,7 @@ def main():
         launch_openrgb(exe)
 
     from types import SimpleNamespace
-    from effects import EFFECTS, REACTIVE_EFFECTS, speed_percent, tuya_scene
+    from effects import EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS, memory_effect_available, speed_percent, tuya_scene
 
     # Seleção salva por aba: cor, branco ou efeito, com brilho e velocidade.
     last = config.get('last') or {}
@@ -277,6 +277,11 @@ def main():
     def stick_positions():
         return [int(c) for c in v.sticks.get() if c.isdigit()] or None
 
+    def ram_selection(sel):
+        if effect_of(sel) in PER_LED_EFFECTS:
+            return dict(sel, led_colours=config.get('ram_led_colours') or {})
+        return dict(sel)
+
     def make_job(parts, sel_for, power_on=None, positions=None):
         """Monta o trabalho do worker. sel_for(part) devolve a seleção da parte.
         Os dados são copiados aqui, na thread da interface."""
@@ -293,7 +298,7 @@ def main():
                 steps.append((NAMES['board'], lambda s=sel: state['pc'].apply_selection(s, (0,))))
         if 'ram' in parts:
             # Na aba Memórias, só os pentes escolhidos; nas outras, todos.
-            sel = dict(sel_for('ram'))
+            sel = ram_selection(sel_for('ram'))
             if power_on is None:
                 steps.append((NAMES['ram'], lambda s=sel, p=positions:
                               state['pc'].apply_selection(s, (1,), p)))
@@ -368,7 +373,7 @@ def main():
         count = v.stick_count.get()
         plan = {p: on_for(p) for p in range(1, count + 1)}
         plan = {p: on for p, on in plan.items() if on is not None}
-        sel = dict(selections['ram'])
+        sel = ram_selection(selections['ram'])
 
         def job():
             for on in (True, False):
@@ -562,7 +567,7 @@ def main():
         if 'board' in parts:
             steps.append(lambda s=sel: state['pc'].apply_selection(s, (0,)))
         if 'ram' in parts:
-            steps.append(lambda s=sel, p=positions: state['pc'].apply_selection(s, (1,), p))
+            steps.append(lambda s=ram_selection(sel), p=positions: state['pc'].apply_selection(s, (1,), p))
 
         def job():
             for step in steps:
@@ -821,7 +826,7 @@ def main():
         state['auto_win'] = AutomationWindow(root, auto, EFFECTS, lambda: dict(selections['all']),
                                              windowed_apps, save_automation)
 
-    def open_picker(initial, on_pick):
+    def open_picker(initial, on_pick, parent=None):
         def picked(colour):
             config['recent_colours'] = remember_colour(config.get('recent_colours') or [], colour)
             try:
@@ -829,7 +834,7 @@ def main():
             except OSError:
                 pass
             on_pick(colour)
-        ColourPicker(root, initial, picked, config.get('recent_colours') or [])
+        ColourPicker(parent or root, initial, picked, config.get('recent_colours') or [])
 
     def pick():
         def chosen(colour):
@@ -955,20 +960,48 @@ def main():
     def ram_preview(t, sel, positions):
         """Prévia dos pentes: os escolhidos com a seleção da tela, os outros como estão."""
         count = v.stick_count.get()
-        names = [f'p{i}' for i in range(1, count + 1)]
-        saved = state['pc'].ram.snapshot()
-        order = state['pc'].ram.known or list(dict.fromkeys(state['pc'].ram.order + sorted(saved)))
+        ram = state['pc'].ram
+        saved = ram.snapshot()
+        order = ram.known or list(dict.fromkeys(ram.order + sorted(saved)))
+        names = order[:count] + [f'preview-{i}' for i in range(len(order), count)]
         sticks = {}
-        for i, name in enumerate(names):
-            address = order[i] if i < len(order) else None
-            st = saved.get(address) if address else None
-            sticks[name] = st or {'sel': dict(selections['ram']), 'on': True, 'group': -1}
+        current = ram_selection(sel)
+        unassigned = ram_selection(selections['ram'])
+        for name in names:
+            sticks[name] = saved.get(name) or {'sel': unassigned, 'on': True, 'group': -1}
         for p in positions:
             if 0 < p <= count:
-                sticks[names[p - 1]] = {'sel': dict(sel), 'on': True, 'group': -2}
+                sticks[names[p - 1]] = {'sel': current, 'on': True, 'group': -2}
         colours = stick_colours(sticks, names, t, inputs=sources.samples(),
-                               detected=v.detected_sticks.get())
-        return [colours.get(n, [(0, 0, 0)] * 5) for n in names]
+                               detected=v.detected_sticks.get(), led_counts=ram.led_counts)
+        return [colours.get(n, [(0, 0, 0)] * LEDS_PER_STICK) for n in names]
+
+    def edit_leds():
+        selection = selections['ram']
+        effect = effect_of(selection)
+        if effect not in PER_LED_EFFECTS:
+            return
+        ram = state['pc'].ram
+        addresses = list(ram.known)
+        counts = ram.led_counts
+        positions = stick_positions() or ()
+        if (not memory_effect_available(effect, v.detected_sticks.get(), len(set(positions))) or
+                len(addresses) != 4 or any(not counts.get(a) for a in addresses)):
+            status.set('O editor exige 4 pentes detectados e selecionados.')
+            return
+        editor = state.get('led_editor')
+        if editor is not None and editor.window.winfo_exists():
+            editor.window.lift()
+            return
+
+        def save(colours):
+            config['ram_led_colours'] = {**(config.get('ram_led_colours') or {}), **colours}
+            remember()
+            quick_apply({'mode': 'effect', 'effect': effect}, 'ram', [1, 2, 3, 4])
+
+        state['led_editor'] = LedPaletteWindow(
+            root, [(address, counts[address]) for address in addresses], config.get('ram_led_colours') or {},
+            selection.get('colour', '#a020f0'), lambda parent, colour, callback: open_picker(colour, callback, parent), save)
 
     def open_stick_order():
         show()
@@ -988,7 +1021,7 @@ def main():
                         lambda: results.put(('fix', None, None)),
                         SimpleNamespace(preview=ram_preview, open_order=open_stick_order,
                                         toggle=toggle_stick, only_selected=only_selected,
-                                        strip_ready=tuya_ready))
+                                        strip_ready=tuya_ready, edit_leds=edit_leds))
     set_header_icon = panel.set_icon
 
     def show():
@@ -1061,10 +1094,15 @@ def main():
         v.target.set(target)
         show()
 
-    def flyout_pick(target, positions):
+    def flyout_pick(target, positions, effect=None):
         flyout_show(target)
+        mode = {'mode': 'effect', 'effect': effect} if effect else {'mode': 'colour'}
         open_picker(selections[target].get('colour'),
-                    lambda c: quick_apply({'mode': 'colour', 'colour': c}, target, positions))
+                    lambda c: quick_apply(dict(mode, colour=c), target, positions))
+
+    def flyout_edit_leds():
+        flyout_show('ram')
+        edit_leds()
 
     def flyout_power(on, target, positions):
         if state['busy']:
@@ -1082,7 +1120,7 @@ def main():
         selection=lambda target: dict(selections[target]),
         targets=lambda: [key for key in PARTS if key == 'all' or active_parts(key)],
         sticks=v.sticks, stick_count=v.stick_count, detected_sticks=v.detected_sticks,
-        quick=quick_apply, pick_colour=flyout_pick, power=flyout_power,
+        quick=quick_apply, pick_colour=flyout_pick, power=flyout_power, edit_leds=flyout_edit_leds,
         open_main=flyout_show, open_auto=open_automation, open_conflicts=open_conflicts,
         quit=quit_app, warning=v.warning_short, status=status, subtitle=flyout_subtitle,
         icon_image=lambda target, size: ImageTk.PhotoImage(draw_icon(size=size, **live_art(selections[target])))))
