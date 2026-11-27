@@ -1,7 +1,7 @@
 import sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from fx import frame, single, is_animated, PERIOD
+from fx import frame, single, is_animated, led_rgb, PERIOD
 from pc_rgb import stick_colours
 from effects import (FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS,
                      memory_effect_available, speed_percent)
@@ -105,6 +105,16 @@ class FxTests(unittest.TestCase):
         self.assertEqual(before[1][3], (64, 205, 190))
         self.assertEqual(after[1][3], (4, 9, 27))
         self.assertEqual(before[0][4], after[0][4])
+
+    def test_brick_breaker_maps_paddle_to_bottom_of_physical_pentes(self):
+        selection = {'mode': 'effect', 'effect': 'brick_breaker'}
+        addresses = ['a', 'b', 'c', 'd']
+        sticks = {address: {'sel': selection, 'on': True, 'group': 1} for address in addresses}
+        preview = stick_colours(sticks, addresses, 0)
+        hardware = stick_colours(sticks, addresses, 0, led=True)
+        for address in addresses:
+            self.assertEqual(hardware[address][0], led_rgb(selection, preview[address][-1]))
+            self.assertEqual(hardware[address][-1], led_rgb(selection, preview[address][0]))
 
     def test_reactive_effects_use_their_inputs(self):
         selection = {'mode': 'effect'}

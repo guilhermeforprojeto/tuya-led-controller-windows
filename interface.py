@@ -225,7 +225,8 @@ EFFECT_GROUPS = (
     ('classic', 'Clássicos', tuple(key for key, *_ in EFFECTS)),
     ('fluid', 'Fluidos', tuple(key for key, *_ in FLUID_EFFECTS)),
     ('reactive', 'Reativos', ('screen', 'audio', 'thermometer')),
-    ('themed', 'Temáticos', ('cyberpunk', 'stars', 'matrix', 'fire', 'brick_breaker')),
+    ('themed', 'Temáticos', ('cyberpunk', 'stars', 'matrix', 'fire')),
+    ('four', '4 pentes', tuple(key for key, count in REQUIRED_STICKS.items() if count == 4)),
 )
 EFFECT_SWATCHES = {
     'static': ('#ad88fc', '#ad88fc', '#ad88fc'),
@@ -256,13 +257,11 @@ EFFECT_SWATCHES = {
 
 class EffectTile(PillButton):
     """Opção de efeito com amostra de cor, estado selecionado e foco visível."""
-    def __init__(self, parent, text, command, trigger=False):
-        self.trigger = trigger
+    def __init__(self, parent, text, command):
         self.effect = ''
-        self.selected = self.opened = False
+        self.selected = False
         self.enabled = True
-        super().__init__(parent, text, command, height=46 if trigger else 35, radius=10,
-                         font=(FONT, 10 if trigger else 9, 'bold'))
+        super().__init__(parent, text, command, height=38, radius=10, font=(FONT, 9, 'bold'))
 
     def redraw(self):
         self.delete('all')
@@ -282,28 +281,18 @@ class EffectTile(PillButton):
         colors = EFFECT_SWATCHES.get(self.effect, (MUTED, MUTED, MUTED))
         if not self.enabled:
             colors = tuple(mix(fill, color, 0.35) for color in colors)
-        if self.trigger:
-            self.shape(9, y - 13, 37, y + 13, 8, fill=mix(fill, colors[1], 0.18))
-            for index, color in enumerate(colors):
-                x = 14 + index * 6
-                self.shape(x, y - 6, x + 5, y + 6, 2, fill=color)
-            self.create_text(47, y, anchor='w', text=self.text, fill=TEXT, font=self.font)
-            offset = -2 if self.opened else 2
-            self.create_line(w - 24, y - offset, w - 19, y + offset, w - 14, y - offset,
-                             fill=TEXT_2, width=1.6, capstyle='round', joinstyle='round')
-        else:
-            for index, color in enumerate(colors):
-                x = 9 + index * 4
-                self.create_line(x, y - 4, x, y + 4, fill=color, width=2, capstyle='round')
-            self.create_text(24, y, anchor='w', text=self.text,
-                             fill=TEXT if self.enabled else MUTED, font=self.font)
-            if self.selected and self.enabled:
-                self.create_line(w - 14, y, w - 11, y + 3, w - 6, y - 3,
-                                 fill=ACCENT_SOFT, width=1.5, capstyle='round', joinstyle='round')
+        for index, color in enumerate(colors):
+            x = 10 + index * 5
+            self.create_line(x, y - 5, x, y + 5, fill=color, width=2, capstyle='round')
+        self.create_text(29, y, anchor='w', text=self.text,
+                         fill=TEXT if self.enabled else MUTED, font=self.font)
+        if self.selected and self.enabled:
+            self.create_line(w - 16, y, w - 12, y + 3, w - 7, y - 3,
+                             fill=ACCENT_SOFT, width=1.5, capstyle='round', joinstyle='round')
 
 
 class EffectPicker(tk.Frame):
-    """Seletor do app, compartilhado pela janela e pelo painel da bandeja."""
+    """Catálogo de efeitos com as categorias sempre à vista nas memórias."""
     def __init__(self, parent, variable, on_layout=None):
         super().__init__(parent, bg=parent.cget('bg'))
         self.variable = variable
@@ -311,34 +300,37 @@ class EffectPicker(tk.Frame):
         self.labels = {key: label for key, label, *_ in (*EFFECTS, *MEMORY_EFFECTS)}
         self.groups = {key: effects for key, _, effects in EFFECT_GROUPS}
         self.group = tk.StringVar(self, 'classic')
-        self.ram = self.opened = False
+        self.ram = False
         self.detected = self.selected = 0
-        self.trigger = EffectTile(self, '', self.toggle, trigger=True)
-        self.trigger.pack(fill='x')
-        self.trigger.bind('<Escape>', self._escape)
-        self.body = tk.Frame(self, bg=self.cget('bg'))
-        self.categories = Segmented(self.body, self.group, [(key, name) for key, name, _ in EFFECT_GROUPS],
-                                    height=32, font_size=8)
-        self.categories.bind('<Escape>', self._escape)
-        self.tiles = tk.Frame(self.body, bg=self.cget('bg'))
+        self.categories = Segmented(self, self.group, [(key, name) for key, name, _ in EFFECT_GROUPS],
+                                    height=34, font_size=8)
+        self.tiles = tk.Frame(self, bg=self.cget('bg'))
         self.tiles.pack(fill='x')
-        self.hint = tk.Label(self.body, bg=self.cget('bg'), fg=MUTED, font=(FONT, 8),
+        self.hint = tk.Label(self, bg=self.cget('bg'), fg=MUTED, font=(FONT, 9),
                              anchor='w', justify='left', wraplength=300)
         self.tiles.grid_columnconfigure((0, 1), weight=1, uniform='effect')
         self.buttons = {}
         self.group.trace_add('write', lambda *_: self._draw_group())
         trace = variable.trace_add('write', lambda *_: self._update_selection())
         self.bind('<Destroy>', lambda e: e.widget is self and variable.trace_remove('write', trace))
-        self._update_selection()
+        self._draw_group()
 
     def set_ram(self, enabled, detected=0, positions=''):
         selected = len({int(position) for position in positions
                         if position.isdigit() and 1 <= int(position) <= detected})
         if (enabled, detected, selected) == (self.ram, self.detected, self.selected):
             return
-        if self.ram != enabled:
-            self.close()
+        changed_scope = self.ram != enabled
         self.ram, self.detected, self.selected = enabled, detected, selected
+        if changed_scope:
+            if self.ram:
+                self.categories.pack(fill='x', before=self.tiles, pady=(0, 8))
+                key = self.variable.get()
+                self.group.set(next((group for group, effects in self.groups.items() if key in effects), 'classic'))
+            else:
+                self.categories.pack_forget()
+                self.group.set('classic')
+            return
         self._update_selection()
         self._notify_layout()
 
@@ -348,11 +340,6 @@ class EffectPicker(tk.Frame):
 
     def _update_selection(self):
         key = self.variable.get()
-        self.trigger.effect = key
-        label = self.labels.get(key, 'Escolher efeito')
-        if not self._available(key):
-            label = label.partition(' · ')[0] + ' · indisponível'
-        self.trigger.set_text(label)
         for effect, button in self.buttons.items():
             button.selected = effect == key
             button.enabled = self._available(effect)
@@ -367,6 +354,9 @@ class EffectPicker(tk.Frame):
                 text = f'O OpenRGB detectou {self.detected}. Este efeito precisa de {required} pentes.'
             self.hint.configure(text=text)
             self.hint.pack(fill='x', pady=(1, 4))
+        elif self.group.get() == 'four':
+            self.hint.configure(text='Os quatro pentes estão prontos para este efeito.')
+            self.hint.pack(fill='x', pady=(1, 4))
         else:
             self.hint.pack_forget()
 
@@ -379,7 +369,6 @@ class EffectPicker(tk.Frame):
             label = self.labels[key].partition(' · ')[0].partition(' / ')[0]
             button = EffectTile(self.tiles, label, lambda effect=key: self._choose(effect))
             button.effect = key
-            button.bind('<Escape>', self._escape)
             row, column = divmod(index, 2)
             button.grid(row=row, column=column, sticky='ew', padx=(0, 3) if column == 0 else (3, 0),
                         pady=(0, 5))
@@ -387,44 +376,9 @@ class EffectPicker(tk.Frame):
         self._update_selection()
         self._notify_layout()
 
-    def toggle(self):
-        if self.opened:
-            self.close()
-            return
-        self.opened = self.trigger.opened = True
-        selected = self.variable.get()
-        group = next((key for key, effects in self.groups.items() if selected in effects), 'classic')
-        if self.ram:
-            self.categories.pack(fill='x', before=self.tiles, pady=(0, 7))
-        else:
-            group = 'classic'
-            self.categories.pack_forget()
-        self.body.pack(fill='x', pady=(8, 0))
-        self.group.set(group)
-        button = self.buttons.get(selected)
-        if button is None or not button.enabled:
-            button = next((candidate for candidate in self.buttons.values() if candidate.enabled), self.categories)
-        button.focus_set()
-
-    def close(self):
-        if self.opened:
-            self.opened = self.trigger.opened = False
-            self.body.pack_forget()
-            self.trigger.redraw()
-            self._notify_layout()
-
-    def _escape(self, _event):
-        if self.opened:
-            self.close()
-            self.trigger.focus_set()
-            return 'break'
-
     def _choose(self, effect):
-        if not self._available(effect):
-            return
-        self.close()
-        self.trigger.focus_set()
-        self.variable.set(effect)
+        if self._available(effect):
+            self.variable.set(effect)
 
     def _notify_layout(self):
         if self.on_layout is not None:
@@ -732,7 +686,7 @@ class Switch(_Canvas):
 
 def setup_theme(root):
     root.configure(bg=BG)
-    root.minsize(460, 0)  # a altura acompanha o conteúdo de cada modo
+    root.minsize(460, 360)
     root.resizable(True, True)
     root.option_add('*Font', (FONT, 10))
     style = ttk.Style(root)
@@ -784,13 +738,65 @@ def warning_banner(parent, variable, on_click, wraplength=300):
     return banner
 
 
+class PanelViewport(tk.Frame):
+    """Coluna central com largura máxima e rolagem quando os controles excedem a janela."""
+    MAX_WIDTH = 900
+
+    def __init__(self, parent):
+        super().__init__(parent, bg=BG)
+        self.canvas = tk.Canvas(self, bg=BG, bd=0, highlightthickness=0, width=752, height=584)
+        self.canvas.grid(row=0, column=0, sticky='nsew')
+        self.grid_rowconfigure(0, weight=1)
+        self.grid_columnconfigure(0, weight=1)
+        self.scrollbar = ttk.Scrollbar(self, orient='vertical', command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.body = tk.Frame(self.canvas, bg=BG)
+        self._window = self.canvas.create_window(0, 0, window=self.body, anchor='n')
+        self.canvas.bind('<Configure>', self._resize)
+        self.body.bind('<Configure>', self._measure)
+        window = self.winfo_toplevel()
+        window.bind('<MouseWheel>', self._wheel, add='+')
+        window.bind('<FocusIn>', self._follow_focus, add='+')
+
+    def _resize(self, event):
+        self.canvas.coords(self._window, event.width / 2, 0)
+        self.canvas.itemconfigure(self._window, width=min(event.width, self.MAX_WIDTH))
+        self._measure()
+
+    def _measure(self, _event=None):
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if width <= 1 or height <= 1:
+            return
+        content_height = self.body.winfo_reqheight()
+        self.canvas.configure(scrollregion=(0, 0, width, max(height, content_height)))
+        if content_height > height + 1:
+            self.scrollbar.grid(row=0, column=1, sticky='ns', padx=(4, 0))
+        else:
+            self.scrollbar.grid_remove()
+            self.canvas.yview_moveto(0)
+
+    def _wheel(self, event):
+        if str(event.widget).startswith(str(self) + '.') and self.scrollbar.winfo_manager():
+            self.canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+            return 'break'
+
+    def _follow_focus(self, event):
+        if not self.scrollbar.winfo_manager() or not str(event.widget).startswith(str(self.body) + '.'):
+            return
+        top = event.widget.winfo_rooty() - self.canvas.winfo_rooty()
+        bottom = top + event.widget.winfo_height()
+        height = self.canvas.winfo_height()
+        if top < 0 or bottom > height:
+            delta = top - 8 if top < 0 else bottom - height + 8
+            self.canvas.yview_moveto((self.canvas.canvasy(0) + delta) / self.body.winfo_reqheight())
+
+
 def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflicts,
                 ram=None):
     """v: namespace com as variáveis Tk (target, mode, colour, brightness,
     temperature, effect, speed, pc_sync, power, status, warning_short, sticks,
     stick_count). ram: preview(t, sel, posições) → [[rgb×5] por pente] e
     open_order() para escolher a ordem dos pentes."""
-    labels = dict(TARGETS)
     memory_effects = [*effects, *MEMORY_EFFECTS]
     effect_info = {key: (name, colour) for key, name, colour, _ in memory_effects}
     frame.configure(style='TFrame')
@@ -798,8 +804,9 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     def label(parent, text=None, fg=TEXT, **kwargs):
         return tk.Label(parent, text=text, bg=parent.cget('bg'), fg=fg, **kwargs)
 
-    shell = tk.Frame(frame, bg=BG)
-    shell.pack(fill='both', expand=True)
+    viewport = PanelViewport(frame)
+    viewport.pack(fill='both', expand=True)
+    shell = viewport.body
 
     # Cabeçalho
     top = tk.Frame(shell, bg=BG)
@@ -814,17 +821,42 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     banner = warning_banner(shell, v.warning_short, fix_conflicts)
 
     targets = Segmented(shell, v.target, TARGETS)
-    targets.pack(fill='x', pady=(18, 10))
+    targets.pack(fill='x', pady=(16, 0))
+
+    workspace = tk.Frame(shell, bg=BG)
+    workspace.pack(fill='x', pady=(12, 0))
+    library = tk.Frame(workspace, bg=BG)
+    controls = tk.Frame(workspace, bg=BG)
+
+    arranged_wide = None
+
+    def arrange(event):
+        nonlocal arranged_wide
+        wide = event.width >= 720
+        if wide == arranged_wide:
+            return
+        arranged_wide = wide
+        workspace.grid_columnconfigure(0, weight=5 if wide else 1)
+        workspace.grid_columnconfigure(1, weight=4 if wide else 0)
+        library.grid(row=0, column=0, sticky='new', padx=(0, 12 if wide else 0))
+        controls.grid(row=0 if wide else 1, column=1 if wide else 0, sticky='new',
+                      padx=(12 if wide else 0, 0), pady=(0 if wide else 16, 0))
+
+    library.grid(row=0, column=0, sticky='new')
+    controls.grid(row=1, column=0, sticky='new', pady=(16, 0))
+    workspace.grid_columnconfigure(0, weight=1)
+    workspace.bind('<Configure>', arrange)
 
     # Aba Memórias: quais pentes (1–4) recebem o comando.
-    stick_box = tk.Frame(shell, bg=BG)
+    stick_box = tk.Frame(controls, bg=BG)
     stick_head = tk.Frame(stick_box, bg=BG)
     stick_head.pack(fill='x', pady=(0, 6))
     tk.Label(stick_head, text='Pentes', bg=BG, fg=TEXT_2, font=(FONT, 10, 'bold')).pack(side='left')
     order_link = tk.Label(stick_head, text='Calibrar ordem', bg=BG, fg=ACCENT,
-                          cursor='hand2', font=(FONT, 9))
+                          cursor='hand2', takefocus=True, font=(FONT, 9))
     order_link.pack(side='right')
-    order_link.bind('<Button-1>', lambda _: ram and ram.open_order())
+    for sequence in ('<Button-1>', '<Return>', '<space>'):
+        order_link.bind(sequence, lambda _: ram and ram.open_order())
     order_link.bind('<Enter>', lambda _: order_link.configure(fg=ACCENT_SOFT))
     order_link.bind('<Leave>', lambda _: order_link.configure(fg=ACCENT))
     StickChips(stick_box, v.sticks, v.stick_count).pack(fill='x')
@@ -832,30 +864,29 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                lambda p: ram and ram.toggle(p), lambda: ram and ram.only_selected()).pack(
         fill='x', pady=(4, 0))
     stick_hint = tk.Label(stick_box, bg=BG, fg=MUTED, font=(FONT, 8), anchor='w')
-    stick_hint.pack(fill='x', pady=(4, 10))
+    stick_hint.pack(fill='x', pady=(5, 0))
 
-    power_row = tk.Frame(shell, bg=BG)
-    power_row.pack(fill='x')
+    power_row = tk.Frame(controls, bg=BG)
+    power_row.pack(fill='x', pady=(10, 0))
     PillButton(power_row, 'Ligar', lambda: set_power(True), height=38).pack(
         side='left', expand=True, fill='x', padx=(0, 4))
     PillButton(power_row, 'Desligar', lambda: set_power(False), height=38).pack(
         side='left', expand=True, fill='x', padx=(4, 0))
-    Switch(shell, v.pc_sync, 'Controlar placa-mãe e memórias (OpenRGB)').pack(fill='x', pady=(12, 0))
+    Switch(controls, v.pc_sync, 'Controlar placa-mãe e memórias (OpenRGB)').pack(fill='x', pady=(10, 0))
 
-    Segmented(shell, v.mode, [('colour', 'Cor'), ('white', 'Branco'), ('effect', 'Efeitos')],
-              height=36).pack(fill='x', pady=(18, 10))
+    Segmented(library, v.mode, [('colour', 'Cor'), ('white', 'Branco'), ('effect', 'Efeitos')],
+              height=36).pack(fill='x')
 
-    preview = _Canvas(shell, height=92, cursor='hand2')
-    preview.pack(fill='x')
+    preview = _Canvas(controls, height=92, cursor='hand2')
+    preview.pack(fill='x', before=power_row)
     preview.bind('<Button-1>', lambda _: pick())
     preview.bind('<Configure>', lambda _: update())
 
-    tools = tk.Frame(shell, bg=BG)
+    tools = tk.Frame(library, bg=BG)
     tools.pack(fill='x')
     effect_tools = tk.Frame(tools, bg=BG)
-    section(effect_tools, 'Efeito')
     effect_picker = EffectPicker(effect_tools, v.effect)
-    effect_picker.pack(fill='x')
+    effect_picker.pack(fill='x', pady=(10, 0))
     source_hint = label(effect_tools, textvariable=v.source_status, fg=MUTED, font=(FONT, 9),
                         justify='left', wraplength=420)
     speed_tools = tk.Frame(effect_tools, bg=BG)
@@ -880,21 +911,23 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     label(ends, 'Quente', fg=MUTED, font=(FONT, 8)).pack(side='left')
     label(ends, 'Frio', fg=MUTED, font=(FONT, 8)).pack(side='right')
 
-    percent = section(shell, 'Brilho', '')
-    bright_slider = Slider(shell, v.brightness, 1, 100, step=5)
+    percent = section(controls, 'Brilho', '')
+    bright_slider = Slider(controls, v.brightness, 1, 100, step=5)
     bright_slider.pack(fill='x')
 
-    action = PillButton(shell, '', apply_selection, radius=12, height=48, fill=ACCENT,
+    action = PillButton(controls, '', apply_selection, radius=12, height=42, fill=ACCENT,
                         hover=ACCENT_HOVER, fg=ACCENT_TEXT, font=(FONT, 11, 'bold'))
     action.pack(fill='x', pady=(22, 0))
-    live_hint = tk.Label(shell, bg=BG, fg=MUTED, font=(FONT, 9), anchor='w', justify='left',
-                         wraplength=420)
+    live_hint = tk.Label(controls, bg=BG, fg=MUTED, font=(FONT, 9), anchor='w', justify='left',
+                         wraplength=340)
     live_hint.pack(fill='x', pady=(8, 0))
 
     footer = tk.Frame(shell, bg=BG)
-    footer.pack(side='bottom', fill='x', pady=(14, 0))
-    tk.Label(footer, textvariable=v.status, bg=BG, fg=MUTED, wraplength=420,
-             justify='left', anchor='w', font=(FONT, 9)).pack(fill='x')
+    footer.pack(fill='x', pady=(16, 0))
+    footer_status = tk.Label(footer, textvariable=v.status, bg=BG, fg=MUTED, wraplength=420,
+                             justify='left', anchor='w', font=(FONT, 9))
+    footer_status.pack(fill='x')
+    footer.bind('<Configure>', lambda event: footer_status.configure(wraplength=max(120, event.width - 8)))
     brand = tk.Label(footer, text='System Bee Solutions ↗', bg=BG, fg=MUTED,
                      cursor='hand2', takefocus=True, font=(FONT, 8), pady=4)
     brand.pack(anchor='w', pady=(4, 0))
@@ -947,7 +980,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                                 fill=mix(SURFACE, glow, 0.03 + (6 - i) * 0.05))
         preview.create_oval(cx - r, cy - r, cx + r, cy + r, fill=colour, outline='', tags='led')
 
-    def draw_preview(where, mode, colour, effect_name, effect_colour):
+    def draw_preview(mode, colour, effect_name, effect_colour):
         preview.delete('all')
         w, h = preview.winfo_width(), preview.winfo_height()
         preview.shape(0, 0, w - 1, h - 1, CARD_R, fill=SURFACE)
@@ -958,18 +991,19 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         if mode == 'white':
             title, detail = 'Branco', 'Ajuste a temperatura abaixo'
         elif mode == 'effect':
-            title = effect_name
+            title = effect_name.partition(' · ')[0]
             detail = 'Cores próprias do efeito' if rainbow else (name or colour.upper())
         else:
             title = name or colour.upper()
             detail = colour.upper() + ' · clique para mais cores' if name else 'Clique para mais cores'
         if sticks_mode():
-            n = len([c for c in v.sticks.get() if c.isdigit()])
-            detail = ('Todos os pentes' if n == v.stick_count.get() else
-                      f"Pente{'s' if n > 1 else ''} {', '.join(c for c in v.sticks.get())}") + ' · ' + detail
+            detail = 'Prévia das memórias'
         x = led_area()
-        preview.create_text(x, cy - 10, anchor='w', text=title, fill=TEXT, font=(DISPLAY, 15, 'bold'))
-        preview.create_text(x, cy + 14, anchor='w', fill=MUTED, font=(FONT, 9), text=detail)
+        text_width = max(60, w - x - 12)
+        preview.create_text(x, cy - 4, anchor='sw', text=title, fill=TEXT,
+                            font=(DISPLAY, 14, 'bold'), width=text_width)
+        preview.create_text(x, cy + 6, anchor='nw', fill=MUTED, font=(FONT, 9),
+                            text=detail, width=text_width)
 
     tool_layout = None
 
@@ -980,7 +1014,6 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
             return
         targets.set_visible([k for k, _ in TARGETS if v.pc_sync.get() or k not in PC_TARGETS])
         mode = v.mode.get()
-        where = labels.get(v.target.get(), 'Geral')
         percent.configure(text=f'{v.brightness.get()}%')
         white_amount.configure(text='0% · cor pura' if not v.white.get() else f'{v.white.get()}%')
         temperature_label.configure(text=f'{round(v.temperature.get()/10)}% frio')
@@ -1000,17 +1033,17 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                     source_hint.pack(fill='x', pady=(6, 0))
                 elif v.effect.get() != 'static':
                     speed_tools.pack(fill='x')
-            else:
-                effect_picker.close()
             if mode == 'white':
                 white_tools.pack(fill='x')
             elif mode == 'colour' or effect_colour:
                 colour_tools.pack(fill='x')
         effect_picker.set_ram(sticks_mode(), v.detected_sticks.get(), v.sticks.get())
         if sticks_mode():
-            stick_box.pack(fill='x', after=targets)
-            stick_hint.configure(text='As mudanças valem só para os marcados; os outros continuam '
-                                      'como estão (use Desligar ou Apagar outros).')
+            stick_box.pack(fill='x', before=power_row, pady=(12, 0))
+            detected = v.detected_sticks.get()
+            count = sum(str(number) in v.sticks.get() for number in range(1, min(detected, 9) + 1))
+            stick_hint.configure(text=(f'{count} de {detected} pentes selecionados' if detected
+                                       else 'Aguardando a detecção do OpenRGB.'))
         else:
             stick_box.pack_forget()
         # Placa-mãe e memórias (OpenRGB, no PC) mudam ao selecionar; a fita
@@ -1019,12 +1052,10 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         local = v.pc_sync.get()
         strip = ram.strip_ready() if ram is not None and hasattr(ram, 'strip_ready') else True
         if local and target in ('board', 'ram'):
-            show_action, text = False, ''
-            hint = 'As mudanças aparecem na hora.'
+            show_action, text, hint = False, '', ''
         elif local and target == 'all':
             show_action, text = strip, 'Aplicar na fita'
-            hint = ('Placa-mãe e memórias mudam na hora; a fita (nuvem) muda ao clicar.' if strip
-                    else 'As mudanças aparecem na hora.')
+            hint = 'A fita muda ao clicar em Aplicar.' if strip else ''
         else:
             show_action, text, hint = True, 'Aplicar na fita', ''
         action.set_text(text)
@@ -1040,7 +1071,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         else:
             live_hint.pack_forget()
         colour = white_preview(v.temperature.get()) if mode == 'white' else v.colour.get()
-        draw_preview(where, mode, colour, effect_name, effect_colour)
+        draw_preview(mode, colour, effect_name, effect_colour)
 
     def update_warning(*_):
         if v.warning_short.get():

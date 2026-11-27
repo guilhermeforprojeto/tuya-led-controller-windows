@@ -106,7 +106,6 @@ class TrayFlyout:
     def hide(self):
         if self.win is not None and self.visible:
             self.visible = False
-            self.effect_picker.close()
             self._flush_sliders()
             self.win.withdraw()
             self.closed_at = time.time()
@@ -311,7 +310,6 @@ class TrayFlyout:
     def _target_changed(self, *_):
         if not self._syncing:
             self._flush_sliders()
-            self.effect_picker.close()
             self._sync(reset_view=True)
 
     def _update_effect_availability(self):
@@ -329,7 +327,6 @@ class TrayFlyout:
             if not self.effect_picker.winfo_manager():
                 self.effect_picker.pack(fill='x')
         else:
-            self.effect_picker.close()
             self.effect_picker.pack_forget()
             self.colour_controls.pack(fill='x')
         if self.view.get() == 'effect' and self.effect.get() not in REACTIVE_EFFECTS | {'', 'static'}:

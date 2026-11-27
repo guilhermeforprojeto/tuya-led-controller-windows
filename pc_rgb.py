@@ -309,11 +309,15 @@ def stick_colours(sticks, ordered, t, led=False, inputs=None, detected=None):
         detected = len(ordered)
     for members in groups.values():
         sel = sticks[members[0]]['sel']
-        if memory_effect_available(effect_of(sel), detected, len(members)):
+        effect = effect_of(sel)
+        if memory_effect_available(effect, detected, len(members)):
             rows = frame(sel, t, sticks=len(members), inputs=inputs)
         else:
             rows = [[(0, 0, 0)] * LEDS_PER_STICK for _ in members]
         for a, row in zip(members, rows):
+            if led and effect == 'brick_breaker':
+                # A animação usa a base como origem, mas o pente enumera seus LEDs pelo topo.
+                row = reversed(row)
             out[a] = [led_rgb(sel, rgb) for rgb in row] if led else row
     return out
 
