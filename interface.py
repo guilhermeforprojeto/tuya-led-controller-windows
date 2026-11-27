@@ -12,7 +12,7 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 from fx import is_animated as fx_animated, rgb_to_hex, single as fx_single
-from effects import EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS
+from effects import EFFECTS, FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS
 from palettes import FAVOURITES, name_for
 from shapes import concentric, squircle_points
 
@@ -222,7 +222,7 @@ class Segmented(_Canvas):
 
 EFFECT_GROUPS = (
     ('classic', 'Clássicos', tuple(key for key, *_ in EFFECTS)),
-    ('fluid', 'Fluidos', ('aurora', 'cotton_candy', 'sunset', 'bioluminescence')),
+    ('fluid', 'Fluidos', tuple(key for key, *_ in FLUID_EFFECTS)),
     ('reactive', 'Reativos', ('screen', 'audio', 'thermometer')),
     ('themed', 'Temáticos', ('cyberpunk', 'stars', 'matrix', 'fire')),
 )
@@ -238,6 +238,10 @@ EFFECT_SWATCHES = {
     'cotton_candy': ('#9cd9ff', '#cfb7ff', '#fbb9df'),
     'sunset': ('#ffab65', '#fc619e', '#a17aff'),
     'bioluminescence': ('#2868a5', '#40d1bc', '#8bf6cf'),
+    'opal': ('#70c3d1', '#aaa7ee', '#f1a7ba'),
+    'moon_tide': ('#314384', '#2470e9', '#c1dcff'),
+    'amber': ('#a43f16', '#ee711b', '#ffda65'),
+    'jade': ('#2d7756', '#23b25a', '#baf468'),
     'screen': ('#ff9d78', '#a491fa', '#76dcf8'),
     'audio': ('#44e2b8', '#79afea', '#fa82b3'),
     'thermometer': ('#65b4ff', '#79e5af', '#ff8078'),

@@ -3,7 +3,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fx import frame, single, is_animated, PERIOD
 from pc_rgb import stick_colours
-from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS, speed_percent
+from effects import FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS, speed_percent
 
 
 def brightest(rows):
@@ -66,7 +66,20 @@ class FxTests(unittest.TestCase):
                 self.assertTrue(all(0 <= channel <= 102 for item in frames for row in item
                                     for colour in row for channel in colour))
                 signatures.append(tuple(frames[0][0]))
-        self.assertEqual(len(set(signatures)), 8)
+        self.assertEqual(len(set(signatures)), len(MEMORY_EFFECTS) - len(REACTIVE_EFFECTS))
+
+    def test_fluid_effects_keep_smooth_transitions_at_maximum_speed(self):
+        for key, *_ in FLUID_EFFECTS:
+            with self.subTest(effect=key):
+                selection = {'mode': 'effect', 'effect': key, 'speed': 100}
+                frames = [frame(selection, step / 30, sticks=4) for step in range(241)]
+                self.assertTrue(any(len({tuple(row) for row in sample}) > 1 for sample in frames))
+                largest_step = max(abs(a - b)
+                                   for before, after in zip(frames, frames[1:])
+                                   for first_row, next_row in zip(before, after)
+                                   for first_led, next_led in zip(first_row, next_row)
+                                   for a, b in zip(first_led, next_led))
+                self.assertLess(largest_step, 22)
 
     def test_speed_slider_preserves_legacy_settings_and_adds_intermediate_values(self):
         selection = {'mode': 'effect', 'effect': 'aurora'}

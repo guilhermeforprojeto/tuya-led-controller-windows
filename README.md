@@ -187,8 +187,8 @@ estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga 
 - Os efeitos das memórias são calculados pelo próprio app (cerca de 30 quadros por
   segundo), por isso ficam em ordem e sincronizados. A prévia da janela mostra o
   mesmo efeito, no mesmo ritmo; o ícone da barra fica fixo, na cor escolhida.
-- Em **Memórias → Efeitos**, o seletor agrupa opções em **Clássicos**, **Fluidos**, **Reativos** e **Temáticos**. Escolha **Aurora**, **Algodão-doce**, **Pôr do sol neon**,
-  **Mar profundo**, **Cyberpunk**, **Noite estrelada**, **Matrix** ou **Fogo / Lava**.
+- Em **Memórias → Efeitos → Fluidos**, escolha **Aurora**, **Algodão-doce**, **Pôr do sol neon**,
+  **Mar profundo**, **Opala**, **Maré lunar**, **Âmbar e mel** ou **Jardim de jade**.
   A barra **Velocidade** ajusta o ritmo de 0% (mais lento) a 100% (mais rápido).
 - **Ambilight** acompanha as cores da tela principal. **Equalizador** usa a saída de áudio
   padrão do Windows e mostra graves, médios e agudos nos pentes. A tela e o áudio são

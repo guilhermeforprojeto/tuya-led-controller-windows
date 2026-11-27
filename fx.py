@@ -21,6 +21,7 @@ ANIMATED = {'breathing', 'flashing', 'rainbow', 'cycle', 'chase', 'flicker'} | M
 AURORA = ((0, 225, 245), (20, 75, 255), (126, 31, 247), (241, 35, 165))
 COTTON = ((152, 211, 255), (205, 181, 255), (255, 163, 208), (255, 207, 229))
 SUNSET = ((255, 124, 12), (255, 36, 102), (202, 12, 132), (63, 12, 148))
+OPAL = ((112, 195, 209), (170, 167, 238), (241, 167, 186), (239, 214, 169))
 
 
 def hex_to_rgb(hex_colour):
@@ -79,6 +80,25 @@ def _memory_colour(effect, clock, x, y, stick, led, leds, sample):
     if effect == 'bioluminescence':
         pulse = _wave(clock / 2.2 - x * 0.65 - y * 0.32) ** 5
         return _mix((2, 9, 40), _mix((18, 242, 148), (4, 195, 248), y), pulse)
+    if effect == 'opal':
+        hue = clock / 5.6 + 0.35 * x - 0.2 * y + 0.12 * _wave(clock / 3.7 + y)
+        sheen = 0.38 * _wave(clock / 2.6 - x * 0.85 + y * 0.48) ** 3
+        return _mix(_palette(OPAL, hue), (252, 248, 230), sheen)
+    if effect == 'moon_tide':
+        drift = clock / 4.1 - x * 0.82 + y * 0.34
+        tide = _wave(drift + 0.12 * _wave(clock / 3.2 + y * 0.65))
+        blue = _mix((7, 13, 57), (36, 112, 233), tide)
+        return _mix(blue, (193, 220, 255), 0.57 * tide ** 4)
+    if effect == 'amber':
+        current = _wave(clock / 4.3 + x * 0.57 - y * 0.65)
+        streak = _wave(clock / 3.1 - x * 0.36 - y * 0.5)
+        copper = _mix((85, 22, 7), (238, 113, 27), current)
+        return _mix(copper, (255, 218, 101), 0.72 * current * streak ** 2)
+    if effect == 'jade':
+        leaves = _wave(clock / 4.8 + x * 0.9 + y * 0.58)
+        light = _wave(clock / 3.4 - x * 0.65 + y * 0.3)
+        green = _mix((7, 43, 27), (35, 178, 90), leaves)
+        return _mix(green, (186, 244, 104), 0.6 * leaves ** 2 * light)
     if effect == 'cyberpunk':
         ray = _wave(clock * 2.2 - x * 0.8 + y * 0.22) ** 8
         return _mix((34, 3, 67), _mix((8, 121, 255), (255, 15, 168), _wave(clock / 2 + x)), ray)
@@ -152,7 +172,7 @@ def purify(rgb):
 def led_rgb(sel, rgb):
     """Ajuste final antes de mandar ao hardware. O modo Branco fica como está
     (as temperaturas já foram acertadas no próprio LED)."""
-    return rgb if sel.get('mode') == 'white' or effect_of(sel) == 'cotton_candy' else purify(rgb)
+    return rgb if sel.get('mode') == 'white' or effect_of(sel) in ('cotton_candy', 'opal') else purify(rgb)
 
 
 def led_hex(sel):

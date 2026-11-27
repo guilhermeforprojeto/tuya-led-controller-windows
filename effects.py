@@ -14,11 +14,19 @@ EFFECTS = [
 ]
 BY_KEY = {e[0]: e for e in EFFECTS}
 
-MEMORY_EFFECTS = [
+FLUID_EFFECTS = [
     ('aurora', 'Aurora / Nebulosa', False, []),
     ('cotton_candy', 'Algodão-doce', False, []),
     ('sunset', 'Pôr do sol neon', False, []),
     ('bioluminescence', 'Mar profundo', False, []),
+    ('opal', 'Opala', False, []),
+    ('moon_tide', 'Maré lunar', False, []),
+    ('amber', 'Âmbar e mel', False, []),
+    ('jade', 'Jardim de jade', False, []),
+]
+
+MEMORY_EFFECTS = [
+    *FLUID_EFFECTS,
     ('screen', 'Ambilight · Tela', False, []),
     ('audio', 'Equalizador · Áudio', False, []),
     ('thermometer', 'Termômetro · CPU/GPU', False, []),
