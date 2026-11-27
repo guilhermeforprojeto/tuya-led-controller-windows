@@ -3,7 +3,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fx import frame, single, is_animated, PERIOD
 from pc_rgb import stick_colours
-from effects import FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS, speed_percent
+from effects import (FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS,
+                     memory_effect_available, speed_percent)
 
 
 def brightest(rows):
@@ -90,6 +91,20 @@ class FxTests(unittest.TestCase):
         self.assertNotEqual(frame(dict(selection, speed=42), 0.8),
                             frame(dict(selection, speed=43), 0.8))
         self.assertEqual(speed_percent('invalid'), 50)
+
+    def test_brick_breaker_removes_a_brick_after_impact_only_with_four_sticks(self):
+        selection = {'mode': 'effect', 'effect': 'brick_breaker', 'speed': 'medium'}
+        for count in (1, 2, 3, 5):
+            self.assertFalse(memory_effect_available('brick_breaker', count))
+            self.assertEqual(frame(selection, 0, sticks=count), [[(0, 0, 0)] * 5] * count)
+            self.assertTrue(memory_effect_available('aurora', count))
+        self.assertFalse(memory_effect_available('brick_breaker', 4, 2))
+        self.assertTrue(memory_effect_available('brick_breaker', 4, 4))
+        before = frame(selection, 0, sticks=4)
+        after = frame(selection, PERIOD['medium'] * 0.86 / 1.65, sticks=4)
+        self.assertEqual(before[1][3], (64, 205, 190))
+        self.assertEqual(after[1][3], (4, 9, 27))
+        self.assertEqual(before[0][4], after[0][4])
 
     def test_reactive_effects_use_their_inputs(self):
         selection = {'mode': 'effect'}

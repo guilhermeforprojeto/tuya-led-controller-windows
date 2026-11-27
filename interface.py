@@ -12,7 +12,8 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 from fx import is_animated as fx_animated, rgb_to_hex, single as fx_single
-from effects import EFFECTS, FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS
+from effects import (EFFECTS, FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS,
+                     REQUIRED_STICKS, memory_effect_available)
 from palettes import FAVOURITES, name_for
 from shapes import concentric, squircle_points
 
@@ -224,7 +225,7 @@ EFFECT_GROUPS = (
     ('classic', 'Clássicos', tuple(key for key, *_ in EFFECTS)),
     ('fluid', 'Fluidos', tuple(key for key, *_ in FLUID_EFFECTS)),
     ('reactive', 'Reativos', ('screen', 'audio', 'thermometer')),
-    ('themed', 'Temáticos', ('cyberpunk', 'stars', 'matrix', 'fire')),
+    ('themed', 'Temáticos', ('cyberpunk', 'stars', 'matrix', 'fire', 'brick_breaker')),
 )
 EFFECT_SWATCHES = {
     'static': ('#ad88fc', '#ad88fc', '#ad88fc'),
@@ -249,6 +250,7 @@ EFFECT_SWATCHES = {
     'stars': ('#515d89', '#dce6ff', '#fcce8d'),
     'matrix': ('#214d48', '#37a777', '#70e9a7'),
     'fire': ('#f36b6d', '#fb9c57', '#ffda89'),
+    'brick_breaker': ('#40cdbe', '#ed53ac', '#fff5c8'),
 }
 
 
@@ -258,6 +260,7 @@ class EffectTile(PillButton):
         self.trigger = trigger
         self.effect = ''
         self.selected = self.opened = False
+        self.enabled = True
         super().__init__(parent, text, command, height=46 if trigger else 35, radius=10,
                          font=(FONT, 10 if trigger else 9, 'bold'))
 
@@ -272,9 +275,13 @@ class EffectTile(PillButton):
         if self.selected:
             fill = mix(fill, ACCENT, 0.16)
         border = ACCENT if self._focus else mix(LINE, ACCENT, 0.43) if self.selected else LINE
+        if not self.enabled:
+            fill, border = SURFACE, LINE
         self.shape(1, 1, w - 2, h - 2, self.radius, fill=fill, outline=border)
         y = h / 2
         colors = EFFECT_SWATCHES.get(self.effect, (MUTED, MUTED, MUTED))
+        if not self.enabled:
+            colors = tuple(mix(fill, color, 0.35) for color in colors)
         if self.trigger:
             self.shape(9, y - 13, 37, y + 13, 8, fill=mix(fill, colors[1], 0.18))
             for index, color in enumerate(colors):
@@ -288,8 +295,9 @@ class EffectTile(PillButton):
             for index, color in enumerate(colors):
                 x = 9 + index * 4
                 self.create_line(x, y - 4, x, y + 4, fill=color, width=2, capstyle='round')
-            self.create_text(24, y, anchor='w', text=self.text, fill=TEXT, font=self.font)
-            if self.selected:
+            self.create_text(24, y, anchor='w', text=self.text,
+                             fill=TEXT if self.enabled else MUTED, font=self.font)
+            if self.selected and self.enabled:
                 self.create_line(w - 14, y, w - 11, y + 3, w - 6, y - 3,
                                  fill=ACCENT_SOFT, width=1.5, capstyle='round', joinstyle='round')
 
@@ -304,6 +312,7 @@ class EffectPicker(tk.Frame):
         self.groups = {key: effects for key, _, effects in EFFECT_GROUPS}
         self.group = tk.StringVar(self, 'classic')
         self.ram = self.opened = False
+        self.detected = self.selected = 0
         self.trigger = EffectTile(self, '', self.toggle, trigger=True)
         self.trigger.pack(fill='x')
         self.trigger.bind('<Escape>', self._escape)
@@ -313,6 +322,8 @@ class EffectPicker(tk.Frame):
         self.categories.bind('<Escape>', self._escape)
         self.tiles = tk.Frame(self.body, bg=self.cget('bg'))
         self.tiles.pack(fill='x')
+        self.hint = tk.Label(self.body, bg=self.cget('bg'), fg=MUTED, font=(FONT, 8),
+                             anchor='w', justify='left', wraplength=300)
         self.tiles.grid_columnconfigure((0, 1), weight=1, uniform='effect')
         self.buttons = {}
         self.group.trace_add('write', lambda *_: self._draw_group())
@@ -320,19 +331,44 @@ class EffectPicker(tk.Frame):
         self.bind('<Destroy>', lambda e: e.widget is self and variable.trace_remove('write', trace))
         self._update_selection()
 
-    def set_ram(self, enabled):
+    def set_ram(self, enabled, detected=0, positions=''):
+        selected = len({int(position) for position in positions
+                        if position.isdigit() and 1 <= int(position) <= detected})
+        if (enabled, detected, selected) == (self.ram, self.detected, self.selected):
+            return
         if self.ram != enabled:
             self.close()
-            self.ram = enabled
-            self._update_selection()
+        self.ram, self.detected, self.selected = enabled, detected, selected
+        self._update_selection()
+        self._notify_layout()
+
+    def _available(self, effect):
+        return effect not in REQUIRED_STICKS or (
+            self.ram and memory_effect_available(effect, self.detected, self.selected))
 
     def _update_selection(self):
         key = self.variable.get()
         self.trigger.effect = key
-        self.trigger.set_text(self.labels.get(key, 'Escolher efeito'))
+        label = self.labels.get(key, 'Escolher efeito')
+        if not self._available(key):
+            label = label.partition(' · ')[0] + ' · indisponível'
+        self.trigger.set_text(label)
         for effect, button in self.buttons.items():
             button.selected = effect == key
+            button.enabled = self._available(effect)
+            button.configure(takefocus=button.enabled, cursor='hand2' if button.enabled else 'arrow')
             button.redraw()
+        unavailable = next((effect for effect in self.buttons if not self._available(effect)), None)
+        if unavailable:
+            required = REQUIRED_STICKS[unavailable]
+            if self.detected == required:
+                text = f'Selecione os {required} pentes para liberar este efeito.'
+            else:
+                text = f'O OpenRGB detectou {self.detected}. Este efeito precisa de {required} pentes.'
+            self.hint.configure(text=text)
+            self.hint.pack(fill='x', pady=(1, 4))
+        else:
+            self.hint.pack_forget()
 
     def _draw_group(self):
         for widget in self.tiles.winfo_children():
@@ -365,7 +401,10 @@ class EffectPicker(tk.Frame):
             self.categories.pack_forget()
         self.body.pack(fill='x', pady=(8, 0))
         self.group.set(group)
-        self.buttons.get(selected, next(iter(self.buttons.values()))).focus_set()
+        button = self.buttons.get(selected)
+        if button is None or not button.enabled:
+            button = next((candidate for candidate in self.buttons.values() if candidate.enabled), self.categories)
+        button.focus_set()
 
     def close(self):
         if self.opened:
@@ -381,6 +420,8 @@ class EffectPicker(tk.Frame):
             return 'break'
 
     def _choose(self, effect):
+        if not self._available(effect):
+            return
         self.close()
         self.trigger.focus_set()
         self.variable.set(effect)
@@ -953,7 +994,6 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                 part.pack_forget()
             if mode == 'effect':
                 effect_tools.pack(fill='x')
-                effect_picker.set_ram(sticks_mode())
                 for widget in (source_hint, speed_tools):
                     widget.pack_forget()
                 if reactive:
@@ -966,6 +1006,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                 white_tools.pack(fill='x')
             elif mode == 'colour' or effect_colour:
                 colour_tools.pack(fill='x')
+        effect_picker.set_ram(sticks_mode(), v.detected_sticks.get(), v.sticks.get())
         if sticks_mode():
             stick_box.pack(fill='x', after=targets)
             stick_hint.configure(text='As mudanças valem só para os marcados; os outros continuam '
@@ -1008,7 +1049,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
             banner.pack_forget()
 
     for variable in (v.target, v.mode, v.colour, v.brightness, v.temperature, v.effect, v.pc_sync,
-                     v.speed, v.sticks, v.stick_count, v.white):
+                     v.speed, v.sticks, v.stick_count, v.detected_sticks, v.white):
         variable.trace_add('write', update)
     v.warning_short.trace_add('write', update_warning)
     update()

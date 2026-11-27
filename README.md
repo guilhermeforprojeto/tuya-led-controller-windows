@@ -190,6 +190,9 @@ estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga 
 - Em **Memórias → Efeitos → Fluidos**, escolha **Aurora**, **Algodão-doce**, **Pôr do sol neon**,
   **Mar profundo**, **Opala**, **Maré lunar**, **Âmbar e mel** ou **Jardim de jade**.
   A barra **Velocidade** ajusta o ritmo de 0% (mais lento) a 100% (mais rápido).
+- Em **Memórias → Efeitos → Temáticos**, **Quebra-blocos** mostra uma bola rebatendo
+  e apagando blocos nos LEDs. A animação automática requer quatro pentes reconhecidos
+  pelo OpenRGB, com os quatro selecionados. Com menos pentes, o cartão fica indisponível.
 - **Ambilight** acompanha as cores da tela principal. **Equalizador** usa a saída de áudio
   padrão do Windows e mostra graves, médios e agudos nos pentes. A tela e o áudio são
   processados localmente enquanto os efeitos estão em uso, sem gravar imagens ou áudio.

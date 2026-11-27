@@ -31,7 +31,7 @@ class PcRgbTests(unittest.TestCase):
         self.devs = [device(0, 0, 'ASUS TUF B550M-PLUS', specific=True),
                      device(1, 1, 'ENE DRAM', address='0x71'), device(2, 2, 'GPU'),
                      device(3, 1, 'ENE DRAM', address='0x70')]
-        self.client = SimpleNamespace(devices=self.devs, disconnect=Mock())
+        self.client = SimpleNamespace(devices=self.devs, disconnect=Mock(), update=Mock())
         self.factory = Mock(return_value=self.client)
         self.pc = PcLighting(client_factory=self.factory)
         self.pc.ram.autostart = False
@@ -113,6 +113,32 @@ class PcRgbTests(unittest.TestCase):
         self.pc.ram_power(True, [1])
         self.pc.ram._send(0)
         self.assertEqual(self.last_colours(self.devs[3])[0], (255, 0, 0))
+
+    def test_brick_breaker_requires_four_detected_and_selected_sticks(self):
+        selection = {'mode': 'effect', 'effect': 'brick_breaker'}
+        with self.assertRaisesRegex(RuntimeError, '4 pentes'):
+            self.pc.apply_selection(selection, (1,))
+        self.assertEqual(self.pc.ram.snapshot(), {})
+
+        two_sticks = list(self.devs)
+        self.devs.extend([device(4, 1, 'ENE DRAM', address='0x72'),
+                          device(5, 1, 'ENE DRAM', address='0x73')])
+        with self.assertRaisesRegex(RuntimeError, 'selecionados'):
+            self.pc.apply_selection(selection, (1,), sticks=[1, 2])
+        self.assertEqual(self.pc.ram.snapshot(), {})
+        self.assertEqual(self.pc.apply_selection(selection, (1,), sticks=[1, 2, 3, 4]), 4)
+        self.pc.ram._send(0)
+        self.assertNotEqual(self.last_colours(self.devs[1]), [(0, 0, 0)] * 5)
+
+        self.client.update.side_effect = lambda: setattr(self.client, 'devices', two_sticks)
+        self.assertEqual(len(self.pc.ram.addresses(refresh=True, launch=False)), 2)
+        self.pc.ram._send(0)
+        self.assertEqual(self.last_colours(self.devs[1]), [(0, 0, 0)] * 5)
+
+        self.client.update.side_effect = lambda: setattr(self.client, 'devices', self.devs)
+        self.assertEqual(len(self.pc.ram.addresses(refresh=True, launch=False)), 4)
+        self.pc.ram._send(0)
+        self.assertNotEqual(self.last_colours(self.devs[1]), [(0, 0, 0)] * 5)
 
     def test_calibration_lights_only_one_stick(self):
         self.pc.ram.addresses()

@@ -246,6 +246,8 @@ class TrayFlyout:
         self.speed.trace_add('write', lambda *_: self._slider_changed('speed', self.speed, self.speed_value))
         self.effect.trace_add('write', self._effect_changed)
         self.target.trace_add('write', self._target_changed)
+        ctx.sticks.trace_add('write', lambda *_: self._update_effect_availability())
+        ctx.detected_sticks.trace_add('write', lambda *_: self._update_effect_availability())
         self.view.trace_add('write', lambda *_: self._layout() if not self._syncing else None)
 
         label(box, textvariable=ctx.status, wraplength=300, justify='left',
@@ -312,12 +314,16 @@ class TrayFlyout:
             self.effect_picker.close()
             self._sync(reset_view=True)
 
+    def _update_effect_availability(self):
+        self.effect_picker.set_ram(self.target.get() == 'ram', self.ctx.detected_sticks.get(),
+                                   self.ctx.sticks.get())
+
     def _layout(self):
         if self.target.get() == 'ram':
             self.stick_control.pack(fill='x', pady=(8, 0), before=self.power_row)
         else:
             self.stick_control.pack_forget()
-        self.effect_picker.set_ram(self.target.get() == 'ram')
+        self._update_effect_availability()
         if self.view.get() == 'effect':
             self.colour_controls.pack_forget()
             if not self.effect_picker.winfo_manager():

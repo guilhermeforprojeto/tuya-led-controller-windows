@@ -191,7 +191,7 @@ def main():
                   for key in ('all', 'strip', 'board', 'ram')}
     sources = ReactiveInputs()
     state = {'api': Tuya(config), 'pc': PcLighting(launcher=openrgb_launcher, inputs=sources.samples), 'busy': False,
-             'loading': False}
+             'loading': False, 'detecting_ram': False}
     # Memórias: ordem dos pentes e o estado de cada um (cor/efeito ou desligado).
     state['pc'].ram.order = list(config.get('ram_order') or [])
     ready = tuya_ready() or config.get('pc_sync')
@@ -204,6 +204,7 @@ def main():
         warning_short=tk.StringVar(value=''),
         source_status=tk.StringVar(value=''),
         sticks=tk.StringVar(value=config.get('ram_selected') or '1234'),
+        detected_sticks=tk.IntVar(value=0),
         stick_count=tk.IntVar(value=int(config.get('ram_count') or 4)),
         stick_on=tk.StringVar(value='1111'),
         status=tk.StringVar(value='Escolha a aba, a cor ou o efeito e clique em Aplicar.' if ready
@@ -330,6 +331,38 @@ def main():
         if states:
             v.stick_on.set(''.join('1' if on else '0' for on in states))
 
+    def update_ram_detection(detected):
+        if not v.pc_sync.get():
+            return
+        shown = min(9, detected)
+        previous = v.stick_count.get()
+        if shown and shown != previous:
+            previous_positions = {int(pos) for pos in v.sticks.get() if pos.isdigit()}
+            available = set(range(1, shown + 1))
+            chosen = previous_positions & available
+            if previous_positions == set(range(1, previous + 1)) or not chosen:
+                chosen = available
+            v.stick_count.set(shown)
+            v.sticks.set(''.join(str(pos) for pos in sorted(chosen)))
+        if v.detected_sticks.get() != detected:
+            v.detected_sticks.set(detected)
+        if detected:
+            sync_stick_on()
+
+    def detect_ram():
+        if v.pc_sync.get() and not state['detecting_ram']:
+            state['detecting_ram'] = True
+
+            def probe():
+                try:
+                    detected = len(state['pc'].ram.addresses(refresh=True, launch=False))
+                except RuntimeError:
+                    detected = 0
+                results.put(('ram_detection', detected, None))
+
+            threading.Thread(target=probe, daemon=True).start()
+        root.after(4000, detect_ram)
+
     def stick_power(on_for, label):
         """on_for(posição) → True/False/None (None = não mexe)."""
         count = v.stick_count.get()
@@ -381,6 +414,10 @@ def main():
                         log('Inicialização: ' + error)
                     else:
                         report(value)
+                    continue
+                if cb == 'ram_detection':
+                    state['detecting_ram'] = False
+                    update_ram_detection(value)
                     continue
                 if cb == 'quit':
                     quit_app()
@@ -902,6 +939,8 @@ def main():
 
     def pc_sync_changed(*_):
         config['pc_sync'] = v.pc_sync.get()
+        if not config['pc_sync']:
+            v.detected_sticks.set(0)
         try:
             save_config(config)
         except OSError:
@@ -918,7 +957,7 @@ def main():
         count = v.stick_count.get()
         names = [f'p{i}' for i in range(1, count + 1)]
         saved = state['pc'].ram.snapshot()
-        order = state['pc'].ram.known or state['pc'].ram.order_known(list(saved))
+        order = state['pc'].ram.known or list(dict.fromkeys(state['pc'].ram.order + sorted(saved)))
         sticks = {}
         for i, name in enumerate(names):
             address = order[i] if i < len(order) else None
@@ -927,7 +966,8 @@ def main():
         for p in positions:
             if 0 < p <= count:
                 sticks[names[p - 1]] = {'sel': dict(sel), 'on': True, 'group': -2}
-        colours = stick_colours(sticks, names, t, inputs=sources.samples())
+        colours = stick_colours(sticks, names, t, inputs=sources.samples(),
+                               detected=v.detected_sticks.get())
         return [colours.get(n, [(0, 0, 0)] * 5) for n in names]
 
     def open_stick_order():
@@ -1041,7 +1081,7 @@ def main():
     flyout = TrayFlyout(root, SimpleNamespace(
         selection=lambda target: dict(selections[target]),
         targets=lambda: [key for key in PARTS if key == 'all' or active_parts(key)],
-        sticks=v.sticks, stick_count=v.stick_count,
+        sticks=v.sticks, stick_count=v.stick_count, detected_sticks=v.detected_sticks,
         quick=quick_apply, pick_colour=flyout_pick, power=flyout_power,
         open_main=flyout_show, open_auto=open_automation, open_conflicts=open_conflicts,
         quit=quit_app, warning=v.warning_short, status=status, subtitle=flyout_subtitle,
@@ -1066,12 +1106,12 @@ def main():
     root.after(2500, flyout.prepare)
     root.after(500, animation_tick)
     root.after(500, update_sources)
+    root.after(300, detect_ram)
     if config.get('pc_sync') and config.get('ram_sticks'):
         # Efeitos das memórias são animados pelo app: retoma o estado salvo de cada pente.
         def restore_sticks():
             ram = state['pc'].ram
             ram.restore(config['ram_sticks'])
-            ram.order_known([a for a in (config.get('ram_order') or sorted(config['ram_sticks']))])
             sync_stick_on()
         root.after(2000, restore_sticks)
     if not ready:

@@ -7,7 +7,7 @@ no mesmo ritmo. Os efeitos andam na ordem dos pentes (1 → 2 → 3 → 4).
 import colorsys
 import math
 
-from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS, speed_percent
+from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS, memory_effect_available, speed_percent
 
 LEDS_PER_STICK = 5
 WARM = (255, 186, 107)
@@ -22,6 +22,9 @@ AURORA = ((0, 225, 245), (20, 75, 255), (126, 31, 247), (241, 35, 165))
 COTTON = ((152, 211, 255), (205, 181, 255), (255, 163, 208), (255, 207, 229))
 SUNSET = ((255, 124, 12), (255, 36, 102), (202, 12, 132), (63, 12, 148))
 OPAL = ((112, 195, 209), (170, 167, 238), (241, 167, 186), (239, 214, 169))
+# Cada quadro tem quatro colunas (pentes) e cinco linhas (LEDs de baixo para cima).
+BRICK_TARGETS = ((1, 3), (3, 3), (0, 3), (2, 3), (3, 4), (1, 4), (2, 4), (0, 4))
+PADDLE_LANDINGS = (0.4, 2.8, 1.9, 0.25, 2.65, 0.8, 2.3, 1.4, 0.4)
 
 
 def hex_to_rgb(hex_colour):
@@ -67,6 +70,49 @@ def _period(speed):
     if value < 1:
         return PERIOD['slow'] + (PERIOD['medium'] - PERIOD['slow']) * value
     return PERIOD['medium'] + (PERIOD['fast'] - PERIOD['medium']) * (value - 1)
+
+
+def _brick_breaker(clock, leds):
+    """Trajetória original em loop, com rebatidas e blocos que somem ao contato."""
+    scene = (clock * 1.65) % (len(BRICK_TARGETS) + 1)
+    shot = int(scene)
+    progress = scene - shot
+    paddle = PADDLE_LANDINGS[-1]
+    ball_x, ball_y = paddle, 0.85
+    if shot < len(BRICK_TARGETS):
+        target_x, target_y = BRICK_TARGETS[shot]
+        start, finish = PADDLE_LANDINGS[shot:shot + 2]
+        paddle = start + (finish - start) * progress * progress * (3 - 2 * progress)
+        if progress < 0.5:
+            ball_x = start + (target_x - start) * (progress * 2)
+        else:
+            ball_x = target_x + (finish - target_x) * (progress * 2 - 1)
+        ball_y += (target_y - ball_y) * (1 - abs(1 - progress * 2))
+
+    board = []
+    for column in range(4):
+        row = []
+        for led in range(leds):
+            y = led * 4 / max(1, leds - 1)
+            rgb = (4, 9, 27)
+            for hit, (x, brick_y) in enumerate(BRICK_TARGETS):
+                if x != column:
+                    continue
+                brick = (64, 205, 190) if brick_y == 3 else (237, 83, 172)
+                visibility = 1 if shot < hit else 0
+                if shot == hit:
+                    visibility = min(1, max(0, (0.64 - progress) / 0.14))
+                elif shot == len(BRICK_TARGETS):
+                    visibility = progress * progress * (3 - 2 * progress)
+                rgb = _mix(rgb, brick, visibility * max(0, 1 - abs(y - brick_y)))
+            if led == 0:
+                rgb = _mix(rgb, (85, 114, 255), max(0, 1 - abs(column - paddle) / 1.15))
+            if shot < len(BRICK_TARGETS):
+                distance = math.hypot(column - ball_x, y - ball_y)
+                rgb = _mix(rgb, (255, 245, 200), max(0, 1 - distance / 1.12))
+            row.append(rgb)
+        board.append(row)
+    return board
 
 
 def _memory_colour(effect, clock, x, y, stick, led, leds, sample):
@@ -202,6 +248,10 @@ def frame(sel, t, sticks=1, leds=LEDS_PER_STICK, inputs=None):
     colour = base_colour(sel)
     effect = effect_of(sel)
     period = _period(sel.get('speed', 'medium'))
+    if not memory_effect_available(effect, sticks):
+        return [[(0, 0, 0)] * leds for _ in range(sticks)]
+    if effect == 'brick_breaker':
+        return [[_scale(rgb, level) for rgb in row] for row in _brick_breaker(t / period, leds)]
     phase = (t / period) % 1
     white = sel.get('white', 0)
     sample = inputs.get(effect) if inputs else None

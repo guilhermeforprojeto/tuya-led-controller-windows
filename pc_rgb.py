@@ -14,8 +14,8 @@ import threading
 import time
 from pathlib import Path
 
-from effects import openrgb_modes, speed_percent, uses_colour
-from fx import LEDS_PER_STICK, frame, is_animated, led_hex, led_rgb
+from effects import REQUIRED_STICKS, memory_effect_available, openrgb_modes, speed_percent, uses_colour
+from fx import LEDS_PER_STICK, effect_of, frame, is_animated, led_hex, led_rgb
 
 HOST = '127.0.0.1'
 PORT = 6742
@@ -113,7 +113,7 @@ class PcLighting:
         self._modes = {}
         self.ram = RamAnimator(self, inputs)
 
-    def _connect(self):
+    def _connect(self, launch=True):
         if self._client is None:
             factory = self._factory
             if factory is None:
@@ -122,17 +122,17 @@ class PcLighting:
                 except ImportError:
                     raise RuntimeError('Biblioteca openrgb-python não instalada.') from None
                 factory = OpenRGBClient
-            self._client = self._open(factory)
+            self._client = self._open(factory, launch)
             self._modes.clear()
         return self._client
 
-    def _open(self, factory):
+    def _open(self, factory, launch):
         try:
             return factory(self.host, self.port, 'Controle LED')
         except (OSError, ConnectionError, TimeoutError):
             pass
         # Servidor fora do ar: abre o OpenRGB (no máximo uma vez por minuto).
-        if self._launcher and time.time() - self._launched > 60:
+        if launch and self._launcher and time.time() - self._launched > 60:
             self._launched = time.time()
             try:
                 self._launcher()
@@ -165,11 +165,11 @@ class PcLighting:
         types = self.types if types is None else tuple(types)
         return [d for d in client.devices if int(d.type) in types]
 
-    def _run(self, action):
+    def _run(self, action, launch=True):
         with self._lock:
             for attempt in range(2):
                 try:
-                    return action(self._connect())
+                    return action(self._connect(launch))
                 except RuntimeError:
                     raise
                 except Exception as exc:
@@ -224,7 +224,8 @@ class PcLighting:
         types = self.types if types is None else tuple(types)
         result = 0
         if 1 in types:
-            addresses = self.ram.resolve(sticks)
+            required = effect_of(sel) in REQUIRED_STICKS
+            addresses = self.ram.resolve(sticks, refresh=required)
             if not addresses:
                 raise RuntimeError('OpenRGB não encontrou as memórias. Abra o OpenRGB como administrador.')
             self.ram.set(sel, addresses)
@@ -235,7 +236,7 @@ class PcLighting:
         return result
 
     def ram_power(self, on, sticks=None, fallback=None):
-        addresses = self.ram.resolve(sticks)
+        addresses = self.ram.resolve(sticks, refresh=on and effect_of(fallback or {}) in REQUIRED_STICKS)
         if not addresses:
             raise RuntimeError('OpenRGB não encontrou as memórias. Abra o OpenRGB como administrador.')
         self.ram.power(on, addresses, fallback)
@@ -291,7 +292,7 @@ def stick_address(device):
     return match.group(0).lower() if match else location or str(getattr(device, 'id', ''))
 
 
-def stick_colours(sticks, ordered, t, led=False, inputs=None):
+def stick_colours(sticks, ordered, t, led=False, inputs=None, detected=None):
     """{endereço: [rgb × 5]}: pentes com a mesma seleção (grupo) animam juntos,
     na ordem de `ordered`. sticks: endereço → {'sel', 'on', 'group'}.
     led=True: cores ajustadas para o LED (a prévia usa as da tela)."""
@@ -304,9 +305,14 @@ def stick_colours(sticks, ordered, t, led=False, inputs=None):
             out[a] = [(0, 0, 0)] * LEDS_PER_STICK
         else:
             groups.setdefault(st['group'], []).append(a)
+    if detected is None:
+        detected = len(ordered)
     for members in groups.values():
         sel = sticks[members[0]]['sel']
-        rows = frame(sel, t, sticks=len(members), inputs=inputs)
+        if memory_effect_available(effect_of(sel), detected, len(members)):
+            rows = frame(sel, t, sticks=len(members), inputs=inputs)
+        else:
+            rows = [[(0, 0, 0)] * LEDS_PER_STICK for _ in members]
         for a, row in zip(members, rows):
             out[a] = [led_rgb(sel, rgb) for rgb in row] if led else row
     return out
@@ -336,20 +342,28 @@ class RamAnimator:
         self._scan_on_restore = False
 
     # ---- estado
-    def addresses(self):
+    def addresses(self, refresh=False, launch=True):
         """Endereços detectados, na ordem escolhida (os novos vão para o fim)."""
-        found = self.pc._run(lambda c: [stick_address(d) for d in self.pc._targets(c, (1,))])
-        return self.order_known(found)
+        def read(client):
+            if refresh:
+                before = [(d.id, stick_address(d), int(d.type)) for d in client.devices]
+                client.update()
+                after = [(d.id, stick_address(d), int(d.type)) for d in client.devices]
+                if before != after:
+                    self.pc._modes.clear()
+            return self.order_known([stick_address(d) for d in self.pc._targets(client, (1,))])
+        return self.pc._run(read, launch=launch)
 
-    def resolve(self, positions):
+    def resolve(self, positions, refresh=False):
         """Posições 1–4 → endereços; None = todos."""
-        ordered = self.addresses()
+        ordered = self.addresses(refresh=refresh)
         if positions is None:
             return ordered
         return [ordered[p - 1] for p in sorted(set(positions)) if 0 < p <= len(ordered)]
 
     def set(self, sel, addresses):
         with self._cond:
+            self._check_count(sel, len(addresses))
             self._group += 1
             for a in addresses:
                 self.sticks[a] = {'sel': dict(sel), 'on': True, 'group': self._group}
@@ -357,6 +371,14 @@ class RamAnimator:
 
     def power(self, on, addresses, fallback=None):
         with self._cond:
+            if on and fallback and effect_of(fallback) in REQUIRED_STICKS:
+                if any(a not in self.sticks for a in addresses):
+                    self.set(fallback, addresses)
+                    return
+            if on:
+                for a in addresses:
+                    if a in self.sticks:
+                        self._check_count(self.sticks[a]['sel'])
             for a in addresses:
                 st = self.sticks.get(a)
                 if st is None:
@@ -367,6 +389,13 @@ class RamAnimator:
                     st = self.sticks[a] = {'sel': dict(fallback), 'on': True, 'group': self._group}
                 st['on'] = on
             self._touch()
+
+    def _check_count(self, sel, selected=None):
+        effect = effect_of(sel)
+        if not memory_effect_available(effect, len(self.known), selected):
+            required = REQUIRED_STICKS[effect]
+            suffix = ' e selecionados' if selected is not None else ''
+            raise RuntimeError(f'Este efeito requer {required} pentes detectados{suffix}.')
 
     solo = None  # calibração: só este pente aceso (branco), os outros apagados
 
@@ -502,8 +531,9 @@ class RamAnimator:
         self.pc._run(action)
 
     def order_known(self, found):
-        known = [a for a in self.order if a in found]
-        self.known = known + sorted(a for a in found if a not in known)
+        detected = set(found)
+        known = [a for a in dict.fromkeys(self.order) if a in detected]
+        self.known = known + sorted(detected.difference(known))
         return list(self.known)
 
     known = []  # últimos endereços vistos, na ordem escolhida

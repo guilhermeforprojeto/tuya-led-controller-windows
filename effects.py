@@ -34,8 +34,15 @@ MEMORY_EFFECTS = [
     ('stars', 'Noite estrelada', False, []),
     ('matrix', 'Matrix · Chuva digital', False, []),
     ('fire', 'Fogo / Lava', False, []),
+    ('brick_breaker', 'Quebra-blocos · 4 pentes', False, []),
 ]
 REACTIVE_EFFECTS = frozenset(('screen', 'audio', 'thermometer'))
+REQUIRED_STICKS = {'brick_breaker': 4}
+
+
+def memory_effect_available(effect, detected, selected=None):
+    required = REQUIRED_STICKS.get(effect)
+    return required is None or (detected == required and (selected is None or selected == required))
 
 SPEEDS = [('slow', 'Lenta'), ('medium', 'Média'), ('fast', 'Rápida')]
 LEGACY_SPEEDS = {'slow': 0, 'medium': 50, 'fast': 100}
