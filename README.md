@@ -90,7 +90,7 @@ Clique em **Salvar e testar conexão**. Depois:
 - **Painel da bandeja:** clique com o botão direito no ícone perto do relógio para abrir um painel no visual do app: cores, brancos, efeitos, brilho, ligar/desligar, aviso de conflitos e atalhos. Vale para tudo, como a aba Geral. Clique fora ou Esc para fechar; clique simples abre a janela.
 - **Rotinas por horário:** em Opções → Rotinas e perfis (ou no painel da bandeja). Escolha horário, dias e ação: aplicar a cor/efeito atual, ligar ou desligar. O PC precisa estar ligado no horário.
 - **Perfis por jogo ou app:** escolha um programa aberto na lista (ou digite o .exe) e a cor/efeito. Enquanto ele estiver aberto (ou só em primeiro plano), os LEDs mudam; quando fecha, voltam às cores de antes. O primeiro perfil da lista tem prioridade.
-- **Efeitos predefinidos:** Estático, Respirar, Piscar, Arco-íris, Ciclo de cores, Perseguição e Cintilar, com velocidade Lenta, Média ou Rápida. Na fita viram cenas Tuya (`scene_data_v2`); na placa e nas memórias usam os efeitos de hardware do OpenRGB. Respirar, Piscar e Perseguição usam a cor escolhida. Na placa e nas memórias, Arco-íris, Ciclo e Cintilar seguem o brilho do próprio hardware.
+- **Efeitos predefinidos:** Estático, Respirar, Piscar, Arco-íris, Ciclo de cores, Perseguição e Cintilar. A barra de velocidade ajusta os efeitos com ritmo próprio. A fita usa cenas Tuya (`scene_data_v2`), a placa-mãe usa os modos do OpenRGB, e as memórias têm efeitos calculados pelo aplicativo. Respirar, Piscar e Perseguição usam a cor escolhida.
 
 ## LEDs da placa-mãe e das memórias (OpenRGB)
 
@@ -187,6 +187,16 @@ estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga 
 - Os efeitos das memórias são calculados pelo próprio app (cerca de 30 quadros por
   segundo), por isso ficam em ordem e sincronizados. A prévia da janela mostra o
   mesmo efeito, no mesmo ritmo; o ícone da barra fica fixo, na cor escolhida.
+- Na lista **Memórias → Efeitos**, escolha **Aurora**, **Algodão-doce**, **Pôr do sol neon**,
+  **Mar profundo**, **Cyberpunk**, **Noite estrelada**, **Matrix** ou **Fogo / Lava**.
+  A barra **Velocidade** ajusta o ritmo de 0% (mais lento) a 100% (mais rápido).
+- **Ambilight** acompanha as cores da tela principal. **Equalizador** usa a saída de áudio
+  padrão do Windows e mostra graves, médios e agudos nos pentes. A tela e o áudio são
+  processados localmente enquanto os efeitos estão em uso, sem gravar imagens ou áudio.
+- **Termômetro** usa a maior temperatura disponível entre CPU e GPU no
+  [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor).
+  Para GPUs NVIDIA, também pode usar o `nvidia-smi` instalado com o driver. A cor vai de
+  azul e verde a vermelho, e a prévia mostra a fonte e o valor em graus Celsius.
 - O app precisa ficar aberto (pode ser só na bandeja) para os efeitos animados das
   memórias continuarem. O estado de cada pente é salvo e volta ao abrir o app.
 

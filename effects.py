@@ -1,5 +1,6 @@
 """Efeitos predefinidos: cenas Tuya (scene_data_v2) e modos de hardware do OpenRGB."""
 import colorsys
+import math
 
 # chave, nome na tela, usa a cor escolhida, modos OpenRGB em ordem de preferência
 EFFECTS = [
@@ -13,9 +14,34 @@ EFFECTS = [
 ]
 BY_KEY = {e[0]: e for e in EFFECTS}
 
+MEMORY_EFFECTS = [
+    ('aurora', 'Aurora / Nebulosa', False, []),
+    ('cotton_candy', 'Algodão-doce', False, []),
+    ('sunset', 'Pôr do sol neon', False, []),
+    ('bioluminescence', 'Mar profundo', False, []),
+    ('screen', 'Ambilight · Tela', False, []),
+    ('audio', 'Equalizador · Áudio', False, []),
+    ('thermometer', 'Termômetro · CPU/GPU', False, []),
+    ('cyberpunk', 'Cyberpunk', False, []),
+    ('stars', 'Noite estrelada', False, []),
+    ('matrix', 'Matrix · Chuva digital', False, []),
+    ('fire', 'Fogo / Lava', False, []),
+]
+REACTIVE_EFFECTS = frozenset(('screen', 'audio', 'thermometer'))
+
 SPEEDS = [('slow', 'Lenta'), ('medium', 'Média'), ('fast', 'Rápida')]
-# Fração de 0 (lento) a 1 (rápido), usada nos dois sistemas.
-SPEED_FRACTION = {'slow': 0.0, 'medium': 0.5, 'fast': 1.0}
+LEGACY_SPEEDS = {'slow': 0, 'medium': 50, 'fast': 100}
+
+
+def speed_percent(speed):
+    """Normaliza a velocidade, inclusive seleções e perfis de versões anteriores."""
+    if isinstance(speed, str) and speed in LEGACY_SPEEDS:
+        return LEGACY_SPEEDS[speed]
+    try:
+        value = float(speed)
+    except (TypeError, ValueError):
+        return 50
+    return max(0, min(100, round(value))) if math.isfinite(value) else 50
 
 # Atalhos do menu da bandeja.
 QUICK_COLOURS = [('Vermelho', '#ff0000'), ('Laranja', '#ff6a00'), ('Amarelo', '#ffd000'),
@@ -43,7 +69,7 @@ def hex_to_hs(hex_colour):
 
 def _durations(speed, factor=1.0):
     """Tuya: 0–100, menor = mais rápido."""
-    fraction = SPEED_FRACTION.get(speed, 0.5)
+    fraction = speed_percent(speed) / 100
     value = round((85 - 70 * fraction) * factor)
     return max(1, min(100, value))
 

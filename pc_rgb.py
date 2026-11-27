@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from effects import SPEED_FRACTION, openrgb_modes, uses_colour
+from effects import openrgb_modes, speed_percent, uses_colour
 from fx import LEDS_PER_STICK, frame, is_animated, led_hex, led_rgb
 
 HOST = '127.0.0.1'
@@ -102,7 +102,7 @@ class PcLighting:
     """Cliente simples e seguro para várias threads; reconecta quando preciso."""
 
     def __init__(self, host=HOST, port=PORT, types=TARGET_TYPES, client_factory=None,
-                 launcher=None, wait=20):
+                 launcher=None, wait=20, inputs=None):
         self.host, self.port, self.types = host, port, tuple(types)
         self._factory = client_factory
         self._launcher = launcher  # função sem argumentos que abre o OpenRGB
@@ -111,7 +111,7 @@ class PcLighting:
         self._client = None
         self._lock = threading.RLock()  # o animador consulta dispositivos dentro de _run
         self._modes = {}
-        self.ram = RamAnimator(self)
+        self.ram = RamAnimator(self, inputs)
 
     def _connect(self):
         if self._client is None:
@@ -188,7 +188,7 @@ class PcLighting:
             raise RuntimeError(f'{device.name}: nenhum modo compatível.')
         mode = copy.copy(mode)
         if getattr(mode, 'speed', None) is not None and mode.speed_min is not None:
-            fraction = SPEED_FRACTION.get(speed, 0.5)
+            fraction = speed_percent(speed) / 100
             mode.speed = round(mode.speed_min + (mode.speed_max - mode.speed_min) * fraction)
         colour_mode = getattr(mode.color_mode, 'name', str(mode.color_mode))
         if colour_mode == 'MODE_SPECIFIC' and colour is not None and mode.colors_max:
@@ -291,7 +291,7 @@ def stick_address(device):
     return match.group(0).lower() if match else location or str(getattr(device, 'id', ''))
 
 
-def stick_colours(sticks, ordered, t, led=False):
+def stick_colours(sticks, ordered, t, led=False, inputs=None):
     """{endereço: [rgb × 5]}: pentes com a mesma seleção (grupo) animam juntos,
     na ordem de `ordered`. sticks: endereço → {'sel', 'on', 'group'}.
     led=True: cores ajustadas para o LED (a prévia usa as da tela)."""
@@ -306,7 +306,7 @@ def stick_colours(sticks, ordered, t, led=False):
             groups.setdefault(st['group'], []).append(a)
     for members in groups.values():
         sel = sticks[members[0]]['sel']
-        rows = frame(sel, t, sticks=len(members))
+        rows = frame(sel, t, sticks=len(members), inputs=inputs)
         for a, row in zip(members, rows):
             out[a] = [led_rgb(sel, rgb) for rgb in row] if led else row
     return out
@@ -321,8 +321,9 @@ class RamAnimator:
     """
     FPS = 30
 
-    def __init__(self, pc):
+    def __init__(self, pc, inputs=None):
         self.pc = pc
+        self.inputs = inputs
         self.order = []          # endereços na ordem da pessoa (posição 1, 2, 3, 4)
         self.sticks = {}         # endereço → {'sel': {...}, 'on': bool, 'group': int}
         self._group = 0
@@ -426,7 +427,8 @@ class RamAnimator:
         if self.solo is not None:
             return {a: [(255, 255, 255) if a == self.solo else (0, 0, 0)] * LEDS_PER_STICK
                     for a in ordered}
-        out = stick_colours(self.sticks, ordered, t, led=True)
+        samples = self.inputs() if self.inputs is not None else None
+        out = stick_colours(self.sticks, ordered, t, led=True, inputs=samples)
         for a, until in list(self._flash.items()):
             if until > t:
                 on = int((until - t) * 6) % 2 == 0

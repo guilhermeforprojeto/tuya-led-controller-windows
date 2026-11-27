@@ -3,6 +3,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fx import frame, single, is_animated, PERIOD
 from pc_rgb import stick_colours
+from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS, speed_percent
 
 
 def brightest(rows):
@@ -52,6 +53,47 @@ class FxTests(unittest.TestCase):
         self.assertFalse(is_animated({'mode': 'colour'}))
         self.assertFalse(is_animated({'mode': 'effect', 'effect': 'static'}))
         self.assertTrue(is_animated({'mode': 'effect', 'effect': 'rainbow'}))
+
+    def test_memory_presets_produce_distinct_animated_frames_and_respect_brightness(self):
+        signatures = []
+        for key, *_ in MEMORY_EFFECTS:
+            if key in REACTIVE_EFFECTS:
+                continue
+            with self.subTest(effect=key):
+                selection = {'mode': 'effect', 'effect': key, 'speed': 55, 'brightness': 40}
+                frames = [frame(selection, t, 4) for t in (0, 0.75, 1.5, 2.25)]
+                self.assertTrue(any(item != frames[0] for item in frames[1:]))
+                self.assertTrue(all(0 <= channel <= 102 for item in frames for row in item
+                                    for colour in row for channel in colour))
+                signatures.append(tuple(frames[0][0]))
+        self.assertEqual(len(set(signatures)), 8)
+
+    def test_speed_slider_preserves_legacy_settings_and_adds_intermediate_values(self):
+        selection = {'mode': 'effect', 'effect': 'aurora'}
+        for original, percent in [('slow', 0), ('medium', 50), ('fast', 100)]:
+            self.assertEqual(speed_percent(original), percent)
+            self.assertEqual(frame(dict(selection, speed=original), 0.8),
+                             frame(dict(selection, speed=percent), 0.8))
+        self.assertNotEqual(frame(dict(selection, speed=42), 0.8),
+                            frame(dict(selection, speed=43), 0.8))
+        self.assertEqual(speed_percent('invalid'), 50)
+
+    def test_reactive_effects_use_their_inputs(self):
+        selection = {'mode': 'effect'}
+        screen = frame(dict(selection, effect='screen'), 0, 2,
+                       inputs={'screen': (((255, 0, 0), (0, 0, 255)),)})
+        self.assertEqual(screen[0][0], (255, 0, 0))
+        self.assertEqual(screen[1][0], (0, 0, 255))
+        audio = frame(dict(selection, effect='audio'), 0, 2, inputs={'audio': (0.8, 0.1, 0)})
+        self.assertGreater(sum(audio[0][3]), 0)
+        self.assertEqual(audio[0][-1], (0, 0, 0))
+        self.assertEqual(audio[1][3], (0, 0, 0))
+        thermometer = dict(selection, effect='thermometer')
+        self.assertEqual(single(thermometer, 1), (0, 0, 0))
+        cold = frame(thermometer, 0, inputs={'thermometer': ('CPU', 32)})[0][0]
+        hot = frame(thermometer, 0, inputs={'thermometer': ('GPU', 91)})[0][0]
+        self.assertGreater(cold[2], cold[0])
+        self.assertGreater(hot[0], hot[2])
 
     def test_groups_and_off(self):
         red = {'mode': 'colour', 'colour': '#ff0000'}

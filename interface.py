@@ -12,6 +12,7 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 from fx import is_animated as fx_animated, rgb_to_hex, single as fx_single
+from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS
 from palettes import FAVOURITES, name_for
 from shapes import concentric, squircle_points
 
@@ -533,6 +534,9 @@ def setup_theme(root):
     style.configure('TCheckbutton', background=BG, foreground=TEXT)
     style.map('TCheckbutton', background=[('active', BG)])
     style.configure('TEntry', fieldbackground=SURFACE_2, foreground=TEXT, insertcolor=TEXT)
+    style.configure('TCombobox', fieldbackground=SURFACE_2, foreground=TEXT, padding=6)
+    style.map('TCombobox', fieldbackground=[('readonly', SURFACE_2)],
+              selectbackground=[('readonly', SURFACE_2)], selectforeground=[('readonly', TEXT)])
     style.configure('TSeparator', background=LINE)
     style.configure('Vertical.TScrollbar', background=SURFACE_3, troughcolor=BG, bordercolor=BG,
                     arrowcolor=MUTED, lightcolor=SURFACE_3, darkcolor=SURFACE_3)
@@ -572,14 +576,15 @@ def warning_banner(parent, variable, on_click, wraplength=300):
     return banner
 
 
-def build_panel(frame, v, pick, apply_selection, set_power, effects, speeds, fix_conflicts,
+def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflicts,
                 ram=None):
     """v: namespace com as variáveis Tk (target, mode, colour, brightness,
     temperature, effect, speed, pc_sync, power, status, warning_short, sticks,
     stick_count). ram: preview(t, sel, posições) → [[rgb×5] por pente] e
     open_order() para escolher a ordem dos pentes."""
     labels = dict(TARGETS)
-    effect_info = {key: (name, colour) for key, name, colour, _ in effects}
+    memory_effects = [*effects, *MEMORY_EFFECTS]
+    effect_info = {key: (name, colour) for key, name, colour, _ in memory_effects}
     frame.configure(style='TFrame')
 
     def label(parent, text=None, fg=TEXT, **kwargs):
@@ -641,9 +646,20 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, speeds, fix
     tools.pack(fill='x')
     effect_tools = tk.Frame(tools, bg=BG)
     section(effect_tools, 'Efeito')
-    ChipGrid(effect_tools, v.effect, [(key, name) for key, name, *_ in effects]).pack(fill='x')
-    section(effect_tools, 'Velocidade')
-    ChipGrid(effect_tools, v.speed, speeds, columns=3, chip_h=30).pack(fill='x')
+    effect_chips = ChipGrid(effect_tools, v.effect, [(key, name) for key, name, *_ in effects])
+    memory_picker = ttk.Combobox(effect_tools, state='readonly', height=12,
+                                 values=[name for _, name, *_ in memory_effects])
+    memory_picker.bind('<<ComboboxSelected>>',
+                       lambda _: v.effect.set(memory_effects[memory_picker.current()][0]))
+    source_hint = label(effect_tools, textvariable=v.source_status, fg=MUTED, font=(FONT, 9),
+                        justify='left', wraplength=420)
+    speed_tools = tk.Frame(effect_tools, bg=BG)
+    speed_label = section(speed_tools, 'Velocidade', '')
+    Slider(speed_tools, v.speed, 0, 100, step=5).pack(fill='x')
+    speed_ends = tk.Frame(speed_tools, bg=BG)
+    speed_ends.pack(fill='x')
+    label(speed_ends, 'Mais lento', fg=MUTED, font=(FONT, 8)).pack(side='left')
+    label(speed_ends, 'Mais rápido', fg=MUTED, font=(FONT, 8)).pack(side='right')
 
     colour_tools = tk.Frame(tools, bg=BG)
     section(colour_tools, 'Cor')
@@ -750,7 +766,10 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, speeds, fix
         preview.create_text(x, cy - 10, anchor='w', text=title, fill=TEXT, font=(DISPLAY, 15, 'bold'))
         preview.create_text(x, cy + 14, anchor='w', fill=MUTED, font=(FONT, 9), text=detail)
 
+    tool_layout = None
+
     def update(*_):
+        nonlocal tool_layout
         if not v.pc_sync.get() and v.target.get() in PC_TARGETS:
             v.target.set('all')
             return
@@ -761,14 +780,30 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, speeds, fix
         white_amount.configure(text='0% · cor pura' if not v.white.get() else f'{v.white.get()}%')
         temperature_label.configure(text=f'{round(v.temperature.get()/10)}% frio')
         effect_name, effect_colour = effect_info.get(v.effect.get(), ('Estático', True))
-        for part in (effect_tools, colour_tools, white_tools):
-            part.pack_forget()
-        if mode == 'effect':
-            effect_tools.pack(fill='x')
-        if mode == 'white':
-            white_tools.pack(fill='x')
-        elif mode == 'colour' or effect_colour:
-            colour_tools.pack(fill='x')
+        reactive = v.effect.get() in REACTIVE_EFFECTS and sticks_mode()
+        speed_label.configure(text=f'{v.speed.get()}%')
+        layout = v.target.get(), mode, v.effect.get() if mode == 'effect' else None
+        if layout != tool_layout:
+            tool_layout = layout
+            for part in (effect_tools, colour_tools, white_tools):
+                part.pack_forget()
+            if mode == 'effect':
+                effect_tools.pack(fill='x')
+                for widget in (effect_chips, memory_picker, source_hint, speed_tools):
+                    widget.pack_forget()
+                if sticks_mode():
+                    memory_picker.set(effect_name)
+                    memory_picker.pack(fill='x')
+                else:
+                    effect_chips.pack(fill='x')
+                if reactive:
+                    source_hint.pack(fill='x', pady=(6, 0))
+                elif v.effect.get() != 'static':
+                    speed_tools.pack(fill='x')
+            if mode == 'white':
+                white_tools.pack(fill='x')
+            elif mode == 'colour' or effect_colour:
+                colour_tools.pack(fill='x')
         if sticks_mode():
             stick_box.pack(fill='x', after=targets)
             stick_hint.configure(text='As mudanças valem só para os marcados; os outros continuam '

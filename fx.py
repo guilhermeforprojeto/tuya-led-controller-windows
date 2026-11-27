@@ -7,13 +7,20 @@ no mesmo ritmo. Os efeitos andam na ordem dos pentes (1 → 2 → 3 → 4).
 import colorsys
 import math
 
+from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS, speed_percent
+
 LEDS_PER_STICK = 5
 WARM = (255, 186, 107)
 COLD = (205, 228, 255)
 
 # Duração de um ciclo, em segundos, por velocidade.
 PERIOD = {'slow': 4.0, 'medium': 2.4, 'fast': 1.2}
-ANIMATED = {'breathing', 'flashing', 'rainbow', 'cycle', 'chase', 'flicker'}
+MEMORY_KEYS = frozenset(key for key, *_ in MEMORY_EFFECTS)
+ANIMATED = {'breathing', 'flashing', 'rainbow', 'cycle', 'chase', 'flicker'} | MEMORY_KEYS
+
+AURORA = ((0, 225, 245), (20, 75, 255), (126, 31, 247), (241, 35, 165))
+COTTON = ((152, 211, 255), (205, 181, 255), (255, 163, 208), (255, 207, 229))
+SUNSET = ((255, 124, 12), (255, 36, 102), (202, 12, 132), (63, 12, 148))
 
 
 def hex_to_rgb(hex_colour):
@@ -36,6 +43,85 @@ def _noise(i, step):
     """Pseudoaleatório estável (mesmo valor para o mesmo LED e passo)."""
     x = math.sin(i * 12.9898 + step * 78.233) * 43758.5453
     return x - math.floor(x)
+
+
+def _mix(a, b, k):
+    return tuple(x + (y - x) * k for x, y in zip(a, b))
+
+
+def _palette(colours, phase):
+    index = (phase % 1) * len(colours)
+    start = int(index)
+    weight = index - start
+    return _mix(colours[start], colours[(start + 1) % len(colours)],
+                weight * weight * (3 - 2 * weight))
+
+
+def _wave(phase):
+    return (1 - math.cos(math.tau * phase)) / 2
+
+
+def _period(speed):
+    value = speed_percent(speed) / 50
+    if value < 1:
+        return PERIOD['slow'] + (PERIOD['medium'] - PERIOD['slow']) * value
+    return PERIOD['medium'] + (PERIOD['fast'] - PERIOD['medium']) * (value - 1)
+
+
+def _memory_colour(effect, clock, x, y, stick, led, leds, sample):
+    if effect == 'aurora':
+        phase = clock / 4 + 0.5 * x + 0.22 * _wave(clock / 3 - y * 0.5 + x * 0.4)
+        return _scale(_palette(AURORA, phase), 0.48 + 0.52 * _wave(phase - y * 0.22))
+    if effect == 'cotton_candy':
+        return _palette(COTTON, clock / 4.5 + 0.44 * x + 0.18 * y)
+    if effect == 'sunset':
+        return _palette(SUNSET, clock / 3.5 + 0.24 * x + 0.26 * y)
+    if effect == 'bioluminescence':
+        pulse = _wave(clock / 2.2 - x * 0.65 - y * 0.32) ** 5
+        return _mix((2, 9, 40), _mix((18, 242, 148), (4, 195, 248), y), pulse)
+    if effect == 'cyberpunk':
+        ray = _wave(clock * 2.2 - x * 0.8 + y * 0.22) ** 8
+        return _mix((34, 3, 67), _mix((8, 121, 255), (255, 15, 168), _wave(clock / 2 + x)), ray)
+    pixel = stick * leds + led
+    if effect == 'stars':
+        frequency = 0.43 + 0.57 * _noise(pixel, 1)
+        pulse = _wave(clock * frequency + _noise(pixel, 2)) ** 7
+        star = (255, 186, 82) if _noise(pixel, 3) < 0.4 else (215, 233, 255)
+        return _mix((1, 3, 14), star, pulse)
+    if effect == 'matrix':
+        fall = (clock * (0.66 + 0.52 * _noise(stick, 4)) + _noise(stick, 5)) % 1
+        head = 1.26 - 1.64 * fall
+        tail = y - head
+        strength = max(0, 1 - tail * 2.75) if tail >= 0 else max(0, 1 + tail * leds)
+        return _mix((0, 8, 3), (35, 250, 117), strength)
+    if effect == 'fire':
+        flicker = clock * 5.0 + stick * 0.31 - y
+        step = math.floor(flicker)
+        weight = flicker - step
+        ember = _noise(pixel, step) * (1 - weight) + _noise(pixel, step + 1) * weight
+        heat = max(0, min(1, 0.70 + 0.47 * ember - 0.67 * y))
+        return _mix((60, 2, 0), (255, 51, 0), heat * 2) if heat < 0.5 else \
+            _mix((255, 51, 0), (255, 224, 56), heat * 2 - 1)
+    if sample is None:
+        return (0, 0, 0)
+    if effect == 'screen':
+        row = sample[round(y * (len(sample) - 1))]
+        index = x * (len(row) - 1)
+        left = int(index)
+        return _mix(row[left], row[min(left + 1, len(row) - 1)], index - left)
+    if effect == 'audio':
+        bass, mid, treble = sample
+        profile = (bass, mid, treble, mid)[stick % 4]
+        height = max(bass * 0.60, profile) * leds
+        intensity = max(0, min(1, height - led))
+        return _scale(_mix((0, 231, 177), (255, 58, 140), y), intensity)
+    _, temperature = sample
+    colours = ((30, (21, 85, 255)), (52, (20, 226, 134)),
+               (70, (255, 157, 12)), (88, (255, 19, 12)))
+    for (low, a), (high, b) in zip(colours, colours[1:]):
+        if temperature <= high:
+            return _mix(a, b, max(0, (temperature - low) / (high - low)))
+    return colours[-1][1]
 
 
 GAMMA = 2.2
@@ -66,7 +152,7 @@ def purify(rgb):
 def led_rgb(sel, rgb):
     """Ajuste final antes de mandar ao hardware. O modo Branco fica como está
     (as temperaturas já foram acertadas no próprio LED)."""
-    return rgb if sel.get('mode') == 'white' else purify(rgb)
+    return rgb if sel.get('mode') == 'white' or effect_of(sel) == 'cotton_candy' else purify(rgb)
 
 
 def led_hex(sel):
@@ -90,14 +176,15 @@ def is_animated(sel):
     return effect_of(sel) in ANIMATED
 
 
-def frame(sel, t, sticks=1, leds=LEDS_PER_STICK):
+def frame(sel, t, sticks=1, leds=LEDS_PER_STICK, inputs=None):
     """Cores RGB (0–255) de cada LED: lista [pente][led], pentes na ordem."""
     level = max(0, min(100, sel.get('brightness', 100))) / 100
     colour = base_colour(sel)
     effect = effect_of(sel)
-    period = PERIOD.get(sel.get('speed', 'medium'), 2.4)
+    period = _period(sel.get('speed', 'medium'))
     phase = (t / period) % 1
     white = sel.get('white', 0)
+    sample = inputs.get(effect) if inputs else None
 
     def _hue(h):  # arco-íris e cia. também respeitam o "branco na cor"
         return with_white(_pure_hue(h), white)
@@ -107,7 +194,13 @@ def frame(sel, t, sticks=1, leds=LEDS_PER_STICK):
         for led in range(leds):
             # Posição ao longo do conjunto: pente inteiro + um pouco pelo LED.
             x = (s + led / max(1, leds) * 0.6) / max(1, sticks)
-            if effect == 'breathing':
+            if effect in MEMORY_KEYS:
+                # A primeira luz é a da base do pente. Uma barra isolada espelha o centro da tela.
+                horizontal = s / (sticks - 1) if sticks > 1 else 0.5
+                height = led / max(1, leds - 1)
+                position = horizontal if effect == 'screen' else x
+                rgb = _memory_colour(effect, t / period, position, height, s, led, leds, sample)
+            elif effect == 'breathing':
                 k = 0.08 + 0.92 * (0.5 - 0.5 * math.cos(2 * math.pi * phase))
                 rgb = _scale(colour, k)
             elif effect == 'flashing':
@@ -136,3 +229,7 @@ def frame(sel, t, sticks=1, leds=LEDS_PER_STICK):
 def single(sel, t):
     """Cor de um LED só (prévia e ícone), no mesmo relógio dos pentes."""
     return frame(sel, t, 1, 1)[0][0]
+
+
+def reactive_effects(sticks):
+    return {effect_of(stick['sel']) for stick in sticks if stick['on']} & REACTIVE_EFFECTS

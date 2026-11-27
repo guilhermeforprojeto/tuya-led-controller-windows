@@ -108,8 +108,9 @@ def main():
     from dialogs import ConflictsWindow, AutomationWindow
     from flyout import TrayFlyout, tray_icon_class
     from dialogs import StickOrderWindow
-    from fx import is_animated, led_hex, rgb_to_hex, single as fx_single
+    from fx import effect_of, led_hex, reactive_effects
     from pc_rgb import stick_colours
+    from reactive_inputs import ReactiveInputs
     from colour_picker import ColourPicker
     from palettes import remember as remember_colour
     from automation import due_routines, pick_profile, ProfileSwitcher
@@ -177,16 +178,17 @@ def main():
         launch_openrgb(exe)
 
     from types import SimpleNamespace
-    from effects import EFFECTS, SPEEDS, tuya_scene
+    from effects import EFFECTS, REACTIVE_EFFECTS, SPEEDS, speed_percent, tuya_scene
 
     # Seleção salva por aba: cor, branco ou efeito, com brilho e velocidade.
     last = config.get('last') or {}
     default = {'mode': last.get('mode', 'colour'), 'colour': last.get('colour', '#a020f0'),
                'brightness': last.get('brightness', 50), 'temperature': last.get('temperature', 500),
-               'effect': 'breathing', 'speed': 'medium', 'white': 0}
+               'effect': 'breathing', 'speed': 50, 'white': 0}
     selections = {key: dict(default, **(config.get('selections') or {}).get(key, {}))
                   for key in ('all', 'strip', 'board', 'ram')}
-    state = {'api': Tuya(config), 'pc': PcLighting(launcher=openrgb_launcher), 'busy': False,
+    sources = ReactiveInputs()
+    state = {'api': Tuya(config), 'pc': PcLighting(launcher=openrgb_launcher, inputs=sources.samples), 'busy': False,
              'loading': False}
     # Memórias: ordem dos pentes e o estado de cada um (cor/efeito ou desligado).
     state['pc'].ram.order = list(config.get('ram_order') or [])
@@ -194,10 +196,11 @@ def main():
     v = SimpleNamespace(
         target=tk.StringVar(value='all'),
         mode=tk.StringVar(), colour=tk.StringVar(), brightness=tk.IntVar(),
-        temperature=tk.IntVar(), effect=tk.StringVar(), speed=tk.StringVar(), white=tk.IntVar(),
+        temperature=tk.IntVar(), effect=tk.StringVar(), speed=tk.IntVar(), white=tk.IntVar(),
         pc_sync=tk.BooleanVar(value=config.get('pc_sync', False)),
         power=tk.StringVar(value='Fita: estado não consultado'),
         warning_short=tk.StringVar(value=''),
+        source_status=tk.StringVar(value=''),
         sticks=tk.StringVar(value=config.get('ram_selected') or '1234'),
         stick_count=tk.IntVar(value=int(config.get('ram_count') or 4)),
         stick_on=tk.StringVar(value='1111'),
@@ -210,7 +213,8 @@ def main():
         state['loading'] = True
         sel = selections[v.target.get()]
         for key in SEL_KEYS:  # seleções antigas (rotinas, perfis) podem não ter 'white'
-            getattr(v, key).set(sel.get(key, default[key]))
+            value = sel.get(key, default[key])
+            getattr(v, key).set(speed_percent(value) if key == 'speed' else value)
         state['loading'] = False
 
     def store_selection(*_):
@@ -357,6 +361,7 @@ def main():
     def save_ram_state():
         """Guarda o estado de cada pente para restaurar ao abrir o app."""
         sync_stick_on()
+        config['selections'] = selections
         config['ram_sticks'] = state['pc'].ram.snapshot()
         config['ram_selected'] = v.sticks.get()
         try:
@@ -509,11 +514,12 @@ def main():
             return
         if live['timer']:
             root.after_cancel(live['timer'])
-        live['timer'] = root.after(90, live_apply)  # junta mudanças rápidas (arrastar)
-
-    def live_apply():
-        live['timer'] = None
         target = v.target.get()
+        positions = stick_positions() if target == 'ram' else None
+        live['timer'] = root.after(90, live_apply, target, positions)  # junta arrastes rápidos
+
+    def live_apply(target, positions):
+        live['timer'] = None
         parts = [p for p in active_parts(target) if p != 'strip']
         if not parts:
             return
@@ -525,7 +531,6 @@ def main():
         if 'board' in parts:
             steps.append(lambda s=sel: state['pc'].apply_selection(s, (0,)))
         if 'ram' in parts:
-            positions = stick_positions() if target == 'ram' else None
             steps.append(lambda s=sel, p=positions: state['pc'].apply_selection(s, (1,), p))
 
         def job():
@@ -924,7 +929,7 @@ def main():
         for p in positions:
             if 0 < p <= count:
                 sticks[names[p - 1]] = {'sel': dict(sel), 'on': True, 'group': -2}
-        colours = stick_colours(sticks, names, t)
+        colours = stick_colours(sticks, names, t, inputs=sources.samples())
         return [colours.get(n, [(0, 0, 0)] * 5) for n in names]
 
     def open_stick_order():
@@ -941,7 +946,7 @@ def main():
         save_ram_state()
         status.set('Ordem dos pentes salva.')
 
-    panel = build_panel(frame, v, pick, apply, set_power, EFFECTS, SPEEDS,
+    panel = build_panel(frame, v, pick, apply, set_power, EFFECTS,
                         lambda: results.put(('fix', None, None)),
                         SimpleNamespace(preview=ram_preview, open_order=open_stick_order,
                                         toggle=toggle_stick, only_selected=only_selected,
@@ -955,6 +960,7 @@ def main():
 
     def quit_app():
         listener.stop()
+        sources.set_active(set())
         state['pc'].close()
         icon.stop()
         tasks.put(None)
@@ -996,6 +1002,21 @@ def main():
             log('Animação: ' + str(exc))
         root.after(33, animation_tick)
 
+    def update_sources():
+        active = set()
+        selected = None
+        if config.get('pc_sync'):
+            active = reactive_effects(state['pc'].ram.snapshot().values())
+            if root.state() == 'normal' and v.target.get() == 'ram':
+                selected = effect_of(selections['ram'])
+                if selected in REACTIVE_EFFECTS:
+                    active.add(selected)
+        sources.set_active(active)
+        status_text = sources.status(selected) if selected in REACTIVE_EFFECTS else ''
+        if status_text != v.source_status.get():
+            v.source_status.set(status_text)
+        root.after(180, update_sources)
+
     from effects import QUICK_COLOURS, QUICK_BRIGHTNESS
 
     def quick(changes):
@@ -1017,8 +1038,8 @@ def main():
         checked=is_current(lambda s, k=key: s['mode'] == 'effect' and s['effect'] == k),
         radio=True) for key, label, *_ in EFFECTS if key != 'static']
     speed_items = [pystray.MenuItem(
-        label, quick({'speed': key}),
-        checked=is_current(lambda s, k=key: s['speed'] == k),
+        label, quick({'speed': speed_percent(key)}),
+        checked=is_current(lambda s, k=key: speed_percent(s['speed']) == speed_percent(k)),
         radio=True) for key, label in SPEEDS]
     bright_items = [pystray.MenuItem(
         f'{value}%', quick({'brightness': value}),
@@ -1080,6 +1101,7 @@ def main():
     root.after(4000, automation_tick)
     root.after(2500, flyout.prepare)
     root.after(500, animation_tick)
+    root.after(500, update_sources)
     if config.get('pc_sync') and config.get('ram_sticks'):
         # Efeitos das memórias são animados pelo app: retoma o estado salvo de cada pente.
         def restore_sticks():
