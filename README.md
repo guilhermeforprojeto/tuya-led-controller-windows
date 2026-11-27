@@ -84,13 +84,13 @@ Clique em **Salvar e testar conexão**. Depois:
 
 ## Abas e efeitos
 
-- **Abas de dispositivo:** Geral, Fita, Placa-mãe e Memórias. Cada aba guarda a própria cor, o brilho e o efeito. **Aplicar em Geral** envia a mesma seleção para todos e a copia para as outras abas. Ligar/Desligar valem para a aba aberta, e o menu da bandeja liga/desliga tudo.
+- **Abas de dispositivo:** Geral, Fita, Placa-mãe e Memórias. Cada aba guarda a própria cor, o brilho e o efeito. Em Cor e Branco, **Aplicar em Geral** envia a mesma seleção para todos e a copia para as outras abas. Em **Geral → Efeitos**, marque um ou mais destinos: **Memórias**, **Placa-mãe** e **Fita**. Só os destinos marcados e compatíveis mudam; os demais conservam sua iluminação e seleção. Ligar/Desligar valem para a aba aberta, e o menu da bandeja liga/desliga tudo.
 - **Modos:** Cor, Branco e Efeitos.
 - **Programas que interferem nos LEDs:** use um controlador de iluminação por vez. **Opções → Programas que interferem nos LEDs** lista processos com nome e PID, serviços e componentes instalados. Compare o PID na aba **Detalhes** do Gerenciador de Tarefas. Os auxiliares `ArmourySocketServer.exe` e `ArmouryHtmlDebugServer.exe`, quando encontrados sem o controlador ou o app principal da ASUS, aparecem nessa lista sem gerar alerta. **Parar como administrador** pede confirmação do UAC para a ação e verifica depois se os processos pararam. A desinstalação é uma ação separada.
 - **Painel da bandeja:** clique no ícone perto do relógio para abrir os controles rápidos. Escolha **Geral**, **Fita**, **Placa-mãe** ou **Memórias**. Em **Memórias**, marque os pentes que deseja controlar. O painel oferece cor, branco, efeito, brilho e velocidade, além de ligar e desligar. **Abrir controles** abre a janela na aba escolhida. Clique fora ou pressione Esc para fechar.
 - **Rotinas por horário:** em Opções → Rotinas e perfis (ou no painel da bandeja). Escolha horário, dias e ação: aplicar a cor/efeito atual, ligar ou desligar. O PC precisa estar ligado no horário.
 - **Perfis por jogo ou app:** escolha um programa aberto na lista (ou digite o .exe) e a cor/efeito. Enquanto ele estiver aberto (ou só em primeiro plano), os LEDs mudam; quando fecha, voltam às cores de antes. O primeiro perfil da lista tem prioridade.
-- **Efeitos predefinidos:** Estático, Respirar, Piscar, Arco-íris, Ciclo de cores, Perseguição e Cintilar. A barra de velocidade ajusta os efeitos com ritmo próprio. A fita usa cenas Tuya (`scene_data_v2`), a placa-mãe usa os modos do OpenRGB, e as memórias têm efeitos calculados pelo aplicativo. Respirar, Piscar e Perseguição usam a cor escolhida.
+- **Efeitos predefinidos:** Estático, Respirar, Piscar, Arco-íris, Ciclo de cores, Perseguição e Cintilar. A barra de velocidade ajusta os efeitos com ritmo próprio. A fita usa cenas Tuya (`scene_data_v2`), a placa-mãe usa os modos do OpenRGB nos clássicos, e as memórias têm efeitos calculados pelo aplicativo. Nos efeitos por software compatíveis, a placa também usa o modo **Direct** do OpenRGB. Respirar, Piscar e Perseguição usam a cor escolhida.
 
 ## LEDs da placa-mãe e das memórias (OpenRGB)
 
@@ -202,14 +202,17 @@ estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga 
 - Em **Temáticos**, **Matrix** usa a cor escolhida para a chuva digital.
 - **Ambilight** acompanha as cores da tela principal. **Equalizador** usa a saída de áudio
   padrão do Windows e distribui graves, médios-graves, médios-agudos e agudos entre
-  os quatro pentes quando todos estão selecionados. A tela e o áudio são
-  processados localmente enquanto os efeitos estão em uso, sem gravar imagens ou áudio.
+  os quatro pentes quando todos estão selecionados. Ao incluir a **Placa-mãe** nos destinos
+  do Geral, ela usa a mesma captura e resume as quatro bandas pelo pico. A prévia mostra as
+  memórias acima e a placa no canto inferior direito. A tela e o áudio são processados
+  localmente enquanto os efeitos estão em uso, sem gravar imagens ou áudio.
 - **Termômetro** usa a maior temperatura disponível entre CPU e GPU no
   [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor).
   Para GPUs NVIDIA, também pode usar o `nvidia-smi` instalado com o driver. A cor vai de
   azul e verde a vermelho, e a prévia mostra a fonte e o valor em graus Celsius.
-- O app precisa ficar aberto (pode ser só na bandeja) para os efeitos animados das
-  memórias continuarem. O estado de cada pente é salvo e volta ao abrir o app.
+- O app precisa ficar aberto (pode ser só na bandeja) para os efeitos animados por software
+  das memórias e da placa continuarem. O estado dos pentes e o efeito salvo da placa voltam
+  ao abrir o app. Headers que informam zero LEDs ficam fora dessa saída.
 
 ## Cores puras e "Branco na cor"
 

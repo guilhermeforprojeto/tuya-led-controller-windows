@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 from fx import is_animated as fx_animated, rgb_to_hex, single as fx_single
 from effects import (EFFECTS, FLUID_EFFECTS, MEMORY_EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS,
-                     REQUIRED_STICKS, STILL_EFFECTS, memory_effect_available)
+                     REQUIRED_STICKS, STILL_EFFECTS, compatible_destinations, effect_destinations,
+                     memory_effect_available)
 from palettes import FAVOURITES, name_for
 from shapes import concentric, squircle_points
 
@@ -324,6 +325,7 @@ class EffectPicker(tk.Frame):
         self.four_group = tk.StringVar(self, 'motion')
         self.ram = False
         self.detected = self.selected = 0
+        self.destinations = self.destination_key = None
         self.categories = Segmented(self, self.group, [(key, name) for key, name, _ in EFFECT_GROUPS],
                                     height=34, font_size=8)
         self.four_categories = Segmented(self, self.four_group, [(key, name) for key, name, _ in FOUR_STICK_GROUPS],
@@ -340,13 +342,16 @@ class EffectPicker(tk.Frame):
         self.bind('<Destroy>', lambda e: e.widget is self and variable.trace_remove('write', trace))
         self._draw_group()
 
-    def set_ram(self, enabled, detected=0, positions=''):
+    def set_ram(self, enabled, detected=0, positions='', destinations=None):
         selected = len({int(position) for position in positions
                         if position.isdigit() and 1 <= int(position) <= detected})
-        if (enabled, detected, selected) == (self.ram, self.detected, self.selected):
+        destination_key = None if destinations is None else tuple(destinations)
+        if ((enabled, detected, selected, destination_key) ==
+                (self.ram, self.detected, self.selected, self.destination_key)):
             return
         changed_scope = self.ram != enabled
         self.ram, self.detected, self.selected = enabled, detected, selected
+        self.destinations, self.destination_key = destinations, destination_key
         if changed_scope:
             if self.ram:
                 self.categories.pack(fill='x', before=self.tiles, pady=(0, 8))
@@ -362,8 +367,11 @@ class EffectPicker(tk.Frame):
         self._notify_layout()
 
     def available(self, effect):
-        return effect not in REQUIRED_STICKS or (
-            self.ram and memory_effect_available(effect, self.detected, self.selected))
+        if effect not in REQUIRED_STICKS:
+            return True
+        if not self.ram or (self.destinations is not None and 'ram' not in self.destinations):
+            return False
+        return memory_effect_available(effect, self.detected, self.selected)
 
     def _update_selection(self):
         key = self.variable.get()
@@ -375,7 +383,9 @@ class EffectPicker(tk.Frame):
         unavailable = next((effect for effect in self.buttons if not self.available(effect)), None)
         if unavailable:
             required = REQUIRED_STICKS[unavailable]
-            if self.detected == required:
+            if self.destinations is not None and 'ram' not in self.destinations:
+                text = 'Marque Memórias nos destinos para usar este efeito.'
+            elif self.detected == required:
                 text = f'Selecione os {required} pentes para liberar este efeito.'
             else:
                 text = f'O OpenRGB detectou {self.detected}. Este efeito precisa de {required} pentes.'
@@ -468,6 +478,79 @@ class ChipGrid(_Canvas):
             self.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=text,
                              fill=ACCENT_SOFT if selected else TEXT_2,
                              font=(FONT, self.font_size, 'bold' if selected else 'normal'))
+
+
+class DestinationPicker(_Canvas):
+    """Destinos simultâneos de um efeito, com incompatíveis desabilitados."""
+
+    OPTIONS = (('ram', 'Memórias'), ('board', 'Placa-mãe'), ('strip', 'Fita'))
+
+    def __init__(self, parent, variable, effect, height=34, gap=6):
+        super().__init__(parent, height=height, cursor='hand2', takefocus=True)
+        self.variable, self.effect, self.gap = variable, effect, gap
+        self._hover = None
+        self.bind('<Configure>', lambda _: self.redraw())
+        self.bind('<Button-1>', self._click)
+        self.bind('<Motion>', lambda event: self._set_hover(self._index_at(event.x)))
+        self.bind('<Leave>', lambda _: self._set_hover(None))
+        for number, (key, _) in enumerate(self.OPTIONS, start=1):
+            self.bind(str(number), lambda _event, destination=key: self.toggle(destination))
+        self.watch(variable)
+        self.watch(effect)
+
+    def chosen(self):
+        return effect_destinations(self.effect.get(), self.variable.get())
+
+    def _cell(self, index):
+        width = (self.winfo_width() - 2 * self.gap) / 3
+        return index * (width + self.gap), index * (width + self.gap) + width
+
+    def _index_at(self, x):
+        for index in range(3):
+            start, end = self._cell(index)
+            if start <= x <= end:
+                return index
+        return None
+
+    def _set_hover(self, index):
+        if index != self._hover:
+            self._hover = index
+            self.redraw()
+
+    def toggle(self, destination):
+        if destination not in compatible_destinations(self.effect.get()):
+            return
+        chosen = set(self.chosen())
+        if destination in chosen and len(chosen) == 1:
+            return  # a aplicação de um efeito sempre conserva um destino
+        chosen.symmetric_difference_update((destination,))
+        self.variable.set(','.join(key for key, _ in self.OPTIONS if key in chosen))
+
+    def _click(self, event):
+        self.focus_set()
+        index = self._index_at(event.x)
+        if index is not None:
+            self.toggle(self.OPTIONS[index][0])
+
+    def redraw(self):
+        self.delete('all')
+        allowed = compatible_destinations(self.effect.get())
+        chosen = set(self.chosen())
+        height = self.winfo_height()
+        for index, (key, text) in enumerate(self.OPTIONS):
+            start, end = self._cell(index)
+            selected, enabled = key in chosen, key in allowed
+            base = mix(self.cget('bg'), SURFACE_2, 0.75)
+            fill = (mix(self.cget('bg'), ACCENT, 0.24) if selected else
+                    mix(base, '#ffffff', 0.06) if index == self._hover and enabled else base)
+            if not enabled:
+                fill = self.cget('bg')
+            self.shape(start, 0, end, height - 1, FREE_R, fill=fill,
+                       outline=ACCENT if self.has_focus() and selected else LINE)
+            label = ('✓ ' if selected else '') + text
+            self.create_text((start + end) / 2, height / 2, text=label,
+                             fill=ACCENT_SOFT if selected else TEXT_2 if enabled else MUTED,
+                             font=(FONT, 9, 'bold' if selected else 'normal'))
 
 
 class StickChips(_Canvas):
@@ -974,6 +1057,11 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     preview.bind('<Button-1>', lambda _: pick())
     preview.bind('<Configure>', lambda _: update())
 
+    destination_box = tk.Frame(controls, bg=BG)
+    section(destination_box, 'Destinos do efeito', '')
+    destination_picker = DestinationPicker(destination_box, v.effect_targets, v.effect)
+    destination_picker.pack(fill='x')
+
     tools = tk.Frame(library, bg=BG)
     tools.pack(fill='x')
     effect_tools = tk.Frame(tools, bg=BG)
@@ -1037,7 +1125,19 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     def sticks_mode():
         return v.target.get() == 'ram' and ram is not None
 
+    def general_effect():
+        return v.target.get() == 'all' and v.mode.get() == 'effect'
+
+    def general_destinations():
+        return effect_destinations(v.effect.get(), v.effect_targets.get())
+
+    def composite_mode():
+        return (general_effect() and ram is not None and v.pc_sync.get() and
+                any(part in ('ram', 'board') for part in general_destinations()))
+
     def led_area():
+        if composite_mode():
+            return 110
         return 52 + 22 + 30 if not sticks_mode() else 20 + v.stick_count.get() * 20 + 24
 
     def draw_led(t=None):
@@ -1046,6 +1146,42 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         preview.delete('led')
         h = preview.winfo_height()
         sel = current_sel()
+        if composite_mode():
+            w = preview.winfo_width()
+            destinations = general_destinations()
+            if 'ram' in destinations:
+                positions = list(range(1, v.stick_count.get() + 1))
+                rows = ram.preview(t, sel, positions) or []
+                top, bottom = 12, 60
+                for index, row in enumerate(rows):
+                    x = 18 + index * 20
+                    preview.shape(x, top, x + 14, bottom, 4, fill=SURFACE_3,
+                                  outline=ACCENT, width=1, tags='led')
+                    step = (bottom - top - 6) / max(1, len(row))
+                    for led, rgb in enumerate(reversed(row)):
+                        y = top + 3 + led * step + step / 2
+                        radius = max(1.2, min(3.2, step * 0.40))
+                        preview.create_oval(x + 7 - radius, y - radius, x + 7 + radius, y + radius,
+                                            fill=rgb_to_hex(rgb), outline='', tags='led')
+                    preview.create_text(x + 7, 70, text=str(index + 1), fill=ACCENT_SOFT,
+                                        font=(FONT, 7), tags='led')
+                preview.create_text(18, 82, anchor='w', text='Memórias', fill=MUTED,
+                                    font=(FONT, 8), tags='led')
+            if 'board' in destinations:
+                colours = ram.board_preview(t, sel) if hasattr(ram, 'board_preview') else []
+                right = w - 18
+                left, top, bottom = right - 76, h - 65, h - 27
+                preview.shape(left, top, right, bottom, 7, fill=SURFACE_2,
+                              outline=LINE, tags='led')
+                count = max(1, len(colours))
+                for index, rgb in enumerate(colours):
+                    x = left + 10 + index * (56 / max(1, count - 1))
+                    y = (top + bottom) / 2
+                    preview.create_oval(x - 3, y - 3, x + 3, y + 3,
+                                        fill=rgb_to_hex(rgb), outline='', tags='led')
+                preview.create_text((left + right) / 2, h - 12, text='Placa-mãe', fill=MUTED,
+                                    font=(FONT, 8), tags='led')
+            return
         if sticks_mode():
             positions = [int(c) for c in v.sticks.get() if c.isdigit()]
             rows = ram.preview(t, sel, positions) or []
@@ -1092,7 +1228,11 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         else:
             title = name or colour.upper()
             detail = colour.upper() + ' · clique para mais cores' if name else 'Clique para mais cores'
-        if sticks_mode():
+        if composite_mode():
+            cy = 38
+            names = {'ram': 'Memórias', 'board': 'Placa-mãe', 'strip': 'Fita ao Aplicar'}
+            detail = ' · '.join(names[part] for part in general_destinations())
+        elif sticks_mode():
             detail = 'Prévia das memórias'
         x = led_area()
         text_width = max(60, w - x - 12)
@@ -1110,11 +1250,19 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
             return
         targets.set_visible([k for k, _ in TARGETS if v.pc_sync.get() or k not in PC_TARGETS])
         mode = v.mode.get()
+        if general_effect():
+            if not destination_box.winfo_manager():
+                destination_box.pack(fill='x', before=preview, pady=(0, 10))
+        else:
+            destination_box.pack_forget()
+        preview_height = 150 if composite_mode() else 92
+        if int(float(preview.cget('height'))) != preview_height:
+            preview.configure(height=preview_height)
         percent.configure(text=f'{v.brightness.get()}%')
         white_amount.configure(text='0% · cor pura' if not v.white.get() else f'{v.white.get()}%')
         temperature_label.configure(text=f'{round(v.temperature.get()/10)}% frio')
         effect_name, effect_colour = effect_info.get(v.effect.get(), ('Estático', True))
-        reactive = v.effect.get() in REACTIVE_EFFECTS and sticks_mode()
+        reactive = v.effect.get() in REACTIVE_EFFECTS and (sticks_mode() or composite_mode())
         speed_label.configure(text=f'{v.speed.get()}%')
         layout = v.target.get(), mode, v.effect.get() if mode == 'effect' else None
         if layout != tool_layout:
@@ -1133,8 +1281,11 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                 white_tools.pack(fill='x')
             elif mode == 'colour' or effect_colour:
                 colour_tools.pack(fill='x')
-        effect_picker.set_ram(sticks_mode(), v.detected_sticks.get(), v.sticks.get())
-        if mode == 'effect' and v.effect.get() in PER_LED_EFFECTS and effect_picker.available(v.effect.get()):
+        catalogue = sticks_mode() or (v.target.get() == 'all' and v.pc_sync.get())
+        effect_picker.set_ram(catalogue, v.detected_sticks.get(), v.sticks.get(),
+                              general_destinations() if general_effect() else None)
+        if (mode == 'effect' and sticks_mode() and v.effect.get() in PER_LED_EFFECTS and
+                effect_picker.available(v.effect.get())):
             if not edit_leds.winfo_manager():
                 edit_leds.pack(fill='x', pady=(8, 0))
         else:
@@ -1155,8 +1306,13 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         if local and target in ('board', 'ram'):
             show_action, text, hint = False, '', ''
         elif local and target == 'all':
-            show_action, text = strip, 'Aplicar na fita'
-            hint = 'A fita muda ao clicar em Aplicar.' if strip else ''
+            strip_selected = mode != 'effect' or 'strip' in general_destinations()
+            show_action, text = strip and strip_selected, 'Aplicar na fita'
+            if mode == 'effect':
+                hint = ('Os destinos do PC mudam ao selecionar; a fita muda ao clicar em Aplicar.'
+                        if show_action else 'Os destinos selecionados mudam ao selecionar.')
+            else:
+                hint = 'A fita muda ao clicar em Aplicar.' if strip else ''
         else:
             show_action, text, hint = True, 'Aplicar na fita', ''
         action.set_text(text)
@@ -1181,7 +1337,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
             banner.pack_forget()
 
     for variable in (v.target, v.mode, v.colour, v.brightness, v.temperature, v.effect, v.pc_sync,
-                     v.speed, v.sticks, v.stick_count, v.detected_sticks, v.white):
+                     v.speed, v.sticks, v.stick_count, v.detected_sticks, v.white, v.effect_targets):
         variable.trace_add('write', update)
     v.warning_short.trace_add('write', update_warning)
     update()

@@ -14,7 +14,8 @@ import threading
 import time
 from pathlib import Path
 
-from effects import REQUIRED_STICKS, memory_effect_available, openrgb_modes, speed_percent, uses_colour
+from effects import (REQUIRED_STICKS, memory_effect_available, openrgb_modes, software_board_effect,
+                     speed_percent, uses_colour)
 from fx import LEDS_PER_STICK, effect_of, frame, is_animated, led_hex, led_rgb
 
 HOST = '127.0.0.1'
@@ -112,6 +113,7 @@ class PcLighting:
         self._lock = threading.RLock()  # o animador consulta dispositivos dentro de _run
         self._modes = {}
         self.ram = RamAnimator(self, inputs)
+        self.board = BoardAnimator(self, inputs)
 
     def _connect(self, launch=True):
         if self._client is None:
@@ -202,6 +204,10 @@ class PcLighting:
             device.set_color(colour, fast=True)
 
     def set_effect(self, effect, rgb=None, speed='medium', types=None):
+        types = self.types if types is None else tuple(types)
+        if 0 in types:
+            # Um modo de hardware substitui a animação por software da placa.
+            self.board.clear()
         mode_names = openrgb_modes(effect)
 
         def action(client):
@@ -231,6 +237,11 @@ class PcLighting:
             self.ram.set(sel, addresses)
             result += len(addresses)
         rest = tuple(t for t in types if t != 1)
+        if 0 in rest and software_board_effect(effect_of(sel)):
+            # Efeitos de memória sem equivalente no hardware da placa usam o
+            # mesmo motor e as mesmas entradas reativas, em modo Direct.
+            result += self.board.set(sel)
+            rest = tuple(t for t in rest if t != 0)
         if rest:
             result += self._apply_hardware(sel, rest)
         return result
@@ -275,6 +286,7 @@ class PcLighting:
 
     def close(self):
         self.ram.stop()
+        self.board.stop()
         with self._lock:
             self._disconnect()
 
@@ -324,6 +336,156 @@ def stick_colours(sticks, ordered, t, led=False, inputs=None, detected=None, led
                 row = reversed(row)
             out[a] = [led_rgb(sel, rgb) for rgb in row] if led else row
     return out
+
+
+def board_colours(sel, t, led_count=LEDS_PER_STICK, inputs=None, led=False):
+    """Cores de uma zona da placa, na ordem informada pelo OpenRGB.
+
+    No Equalizador, a placa resume as quatro bandas pelo pico; as memórias
+    continuam mostrando uma banda por pente. Ambos recebem o mesmo `inputs`.
+    """
+    if effect_of(sel) == 'audio' and inputs:
+        bands = inputs.get('audio') or ()
+        if bands:
+            inputs = dict(inputs, audio=(max(bands),) * 4)
+    row = frame(sel, t, sticks=1, leds=led_count, inputs=inputs)[0]
+    return [led_rgb(sel, rgb) for rgb in row] if led else row
+
+
+class BoardAnimator:
+    """Saída por software para os LEDs endereçáveis da placa-mãe."""
+
+    FPS = 30
+    autostart = True
+
+    def __init__(self, pc, inputs=None):
+        self.pc = pc
+        self.inputs = inputs
+        self.led_counts = {}
+        self.known = []
+        self.sel = None
+        self.on = False
+        self._dirty = False
+        self._cond = threading.Condition()
+        self._stop = False
+        self._error_until = 0
+        self._thread = None
+
+    def _inventory(self, devices):
+        self.known = []
+        self.led_counts = {}
+        for device in devices:
+            leds = getattr(device, 'leds', None)
+            if leds is not None and not leds:
+                continue  # header ARGB presente, mas sem posições: não é um destino
+            self.known.append(device.id)
+            self.led_counts[device.id] = len(leds) if leds is not None else LEDS_PER_STICK
+        return list(self.known)
+
+    def addresses(self, refresh=False, launch=True):
+        def read(client):
+            if refresh:
+                client.update()
+            return self._inventory(self.pc._targets(client, (0,)))
+        return self.pc._run(read, launch=launch)
+
+    def set(self, sel):
+        addresses = self.addresses()
+        if not addresses:
+            raise RuntimeError('OpenRGB não encontrou a placa-mãe com LEDs endereçáveis.')
+        with self._cond:
+            self.sel, self.on = dict(sel), True
+            self._touch()
+        return len(addresses)
+
+    def restore(self, sel):
+        """Retoma um efeito salvo sem esperar uma nova escolha na janela."""
+        with self._cond:
+            self.sel, self.on = dict(sel), True
+            self._touch()
+
+    def selection(self):
+        with self._cond:
+            return dict(self.sel) if self.sel is not None and self.on else None
+
+    def clear(self):
+        # Não apaga nem escreve no hardware: apenas entrega o controle ao modo
+        # solicitado pelo comando que chamou clear().
+        with self._cond:
+            self.sel, self.on = None, False
+            self._dirty = False
+            self._cond.notify_all()
+
+    def stop(self):
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+
+    def _touch(self):
+        self._dirty = True
+        self._cond.notify_all()
+        if self.autostart and (self._thread is None or not self._thread.is_alive()):
+            self._stop = False
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+
+    def preview(self, sel, t):
+        with self._cond:
+            count = next(iter(self.led_counts.values()), LEDS_PER_STICK)
+        samples = self.inputs() if self.inputs is not None else None
+        return board_colours(sel, t, count, samples)
+
+    def _animated(self):
+        return self.on and self.sel is not None and is_animated(self.sel)
+
+    def _loop(self):
+        while True:
+            with self._cond:
+                if self._stop:
+                    return
+                if not self._dirty and not self._animated():
+                    self._cond.wait(1.0)
+                    continue
+                self._dirty = False
+            if time.time() < self._error_until:
+                time.sleep(0.5)
+                continue
+            try:
+                self._send(time.time())
+            except Exception:
+                with self._cond:
+                    self._error_until = time.time() + 3
+                    self._dirty = True
+            time.sleep(1 / self.FPS)
+
+    def _send(self, t):
+        with self._cond:
+            if self.sel is None:
+                return
+        colour_cls = self.pc._colour_class()
+
+        def action(client):
+            devices = self.pc._targets(client, (0,))
+            self._inventory(devices)
+            devices = [device for device in devices if device.id in self.known]
+            with self._cond:
+                if self.sel is None:
+                    return
+                sel = dict(self.sel)
+                on = self.on
+            for device in devices:
+                count = self.led_counts.get(device.id, LEDS_PER_STICK)
+                samples = self.inputs() if self.inputs is not None else None
+                rgbs = (board_colours(sel, t, count, samples, led=True) if on
+                        else [(0, 0, 0)] * count)
+                if self.pc._modes.get(device.id) != 'direct-board-sw':
+                    direct = pick_mode(device, ['Direct'])
+                    if direct is None:
+                        continue
+                    device.set_mode(direct)
+                    self.pc._modes[device.id] = 'direct-board-sw'
+                device.set_colors([colour_cls(*(round(c) for c in rgb)) for rgb in rgbs], fast=True)
+        self.pc._run(action)
 
 
 class RamAnimator:

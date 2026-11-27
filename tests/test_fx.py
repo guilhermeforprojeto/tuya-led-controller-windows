@@ -2,7 +2,7 @@ import sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fx import frame, single, is_animated, led_rgb, PERIOD
-from pc_rgb import stick_colours
+from pc_rgb import board_colours, stick_colours
 from effects import (FLUID_EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS, REQUIRED_STICKS, STILL_EFFECTS,
                      memory_effect_available, speed_percent)
 
@@ -164,6 +164,18 @@ class FxTests(unittest.TestCase):
         hot = frame(thermometer, 0, inputs={'thermometer': ('GPU', 91)})[0][0]
         self.assertGreater(cold[2], cold[0])
         self.assertGreater(hot[0], hot[2])
+
+    def test_board_equalizer_uses_the_same_audio_sample_without_mutating_it(self):
+        selection = {'mode': 'effect', 'effect': 'audio', 'brightness': 100}
+        samples = {'audio': (0.0, 0.0, 0.0, 0.9)}
+        memories = frame(selection, 0, sticks=4, inputs=samples)
+        board = board_colours(selection, 0, led_count=5, inputs=samples)
+        self.assertEqual(samples, {'audio': (0.0, 0.0, 0.0, 0.9)})
+        self.assertTrue(any(any(led) for row in memories for led in row))
+        self.assertTrue(any(any(led) for led in board))
+        hardware = board_colours(selection, 0, led_count=5, inputs=samples, led=True)
+        self.assertEqual(hardware, [led_rgb(selection, colour) for colour in board])
+        self.assertEqual(board_colours(selection, 0, led_count=0, inputs=samples), [])
 
     def test_matrix_accepts_a_custom_colour(self):
         selection = {'mode': 'effect', 'effect': 'matrix'}

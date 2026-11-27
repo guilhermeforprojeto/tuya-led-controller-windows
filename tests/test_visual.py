@@ -2,7 +2,7 @@ import base64
 import sys, unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shapes import concentric, squircle_points
 from conflicts import analyse, stop_script, summary, DISABLED
@@ -143,6 +143,90 @@ class ConflictTests(unittest.TestCase):
              patch('conflicts.find_conflicts') as detect:
             self.assertFalse(stop_now(found, r'C:\ControleLED'))
         detect.assert_not_called()
+
+
+class TkDestinationTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f'Tk indisponível: {exc}')
+        self.root.configure(bg='#0d111a')
+        self.root.withdraw()
+
+    def tearDown(self):
+        if hasattr(self, 'root'):
+            self.root.destroy()
+
+    def test_destination_picker_allows_multiple_but_not_zero_or_incompatible(self):
+        import tkinter as tk
+        from interface import DestinationPicker
+        targets = tk.StringVar(self.root, 'ram,board,strip')
+        effect = tk.StringVar(self.root, 'audio')
+        picker = DestinationPicker(self.root, targets, effect)
+        picker.pack()
+        self.assertEqual(picker.chosen(), ('ram', 'board'))
+        picker.toggle('strip')
+        self.assertEqual(targets.get(), 'ram,board,strip')
+        picker.toggle('board')
+        self.assertEqual(picker.chosen(), ('ram',))
+        picker.toggle('ram')
+        self.assertEqual(picker.chosen(), ('ram',))
+        picker.toggle('board')
+        self.assertEqual(picker.chosen(), ('ram', 'board'))
+        effect.set('breathing')
+        picker.toggle('strip')
+        self.assertIn('strip', picker.chosen())
+
+    def test_general_equalizer_preview_distinguishes_ram_and_lower_right_board(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from interface import build_panel
+        from effects import EFFECTS
+        self.root.geometry('800x620')
+        frame = ttk.Frame(self.root, padding=18)
+        frame.pack(fill='both', expand=True)
+        v = SimpleNamespace(
+            target=tk.StringVar(self.root, 'all'), mode=tk.StringVar(self.root, 'effect'),
+            colour=tk.StringVar(self.root, '#a020f0'), brightness=tk.IntVar(self.root, 50),
+            temperature=tk.IntVar(self.root, 500), effect=tk.StringVar(self.root, 'audio'),
+            speed=tk.IntVar(self.root, 50), white=tk.IntVar(self.root, 0),
+            effect_targets=tk.StringVar(self.root, 'ram,board'), pc_sync=tk.BooleanVar(self.root, True),
+            power=tk.StringVar(self.root, 'Fita: ligada'), warning_short=tk.StringVar(self.root, ''),
+            source_status=tk.StringVar(self.root, ''), sticks=tk.StringVar(self.root, '1234'),
+            detected_sticks=tk.IntVar(self.root, 4), stick_count=tk.IntVar(self.root, 4),
+            stick_on=tk.StringVar(self.root, '1111'), status=tk.StringVar(self.root, ''))
+        ram = SimpleNamespace(
+            preview=lambda _t, _sel, _positions: [[(255, 0, 0)] * 5 for _ in range(4)],
+            board_preview=lambda _t, _sel: [(0, 255, 0)] * 5,
+            open_order=Mock(), toggle=Mock(), only_selected=Mock(),
+            strip_ready=lambda: True, edit_leds=Mock())
+        panel = build_panel(frame, v, Mock(), Mock(), Mock(), EFFECTS, Mock(), ram)
+
+        def canvases(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Canvas):
+                    yield child
+                yield from canvases(child)
+
+        for width, height in ((460, 440), (800, 620), (1440, 840)):
+            with self.subTest(size=(width, height)):
+                self.root.geometry(f'{width}x{height}')
+                self.root.update()
+                panel.tick(0)
+                self.root.update_idletasks()
+                found = False
+                for canvas in canvases(self.root):
+                    texts = {canvas.itemcget(item, 'text'): item for item in canvas.find_withtag('led')
+                             if canvas.type(item) == 'text'}
+                    if 'Memórias' in texts and 'Placa-mãe' in texts:
+                        memory_pos = canvas.coords(texts['Memórias'])
+                        board_pos = canvas.coords(texts['Placa-mãe'])
+                        self.assertGreater(board_pos[0], memory_pos[0])
+                        self.assertGreater(board_pos[1], memory_pos[1])
+                        found = True
+                self.assertTrue(found, 'A prévia combinada não foi desenhada.')
 
 
 class RemovalTests(unittest.TestCase):

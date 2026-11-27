@@ -180,7 +180,9 @@ def main():
         launch_openrgb(exe)
 
     from types import SimpleNamespace
-    from effects import EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS, memory_effect_available, speed_percent, tuya_scene
+    from effects import (EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS, compatible_destinations,
+                         effect_destinations, memory_effect_available, route_destinations,
+                         software_board_effect, speed_percent, tuya_scene)
 
     # Seleção salva por aba: cor, branco ou efeito, com brilho e velocidade.
     last = config.get('last') or {}
@@ -199,6 +201,8 @@ def main():
         target=tk.StringVar(value='all'),
         mode=tk.StringVar(), colour=tk.StringVar(), brightness=tk.IntVar(),
         temperature=tk.IntVar(), effect=tk.StringVar(), speed=tk.IntVar(), white=tk.IntVar(),
+        effect_targets=tk.StringVar(value=','.join(effect_destinations(
+            'static', config.get('effect_targets') or ('ram', 'board', 'strip')))),
         pc_sync=tk.BooleanVar(value=config.get('pc_sync', False)),
         power=tk.StringVar(value='Fita: estado não consultado'),
         warning_short=tk.StringVar(value=''),
@@ -212,6 +216,20 @@ def main():
     status, power = v.status, v.power
     SEL_KEYS = ('mode', 'colour', 'brightness', 'temperature', 'effect', 'speed', 'white')
 
+    def ensure_effect_targets():
+        if v.target.get() != 'all' or v.mode.get() != 'effect':
+            return
+        effect = v.effect.get()
+        if effect_destinations(effect, v.effect_targets.get()):
+            return
+        # Ao trocar de uma cena da fita para um efeito exclusivo do PC, já
+        # deixa Memórias + Placa-mãe prontos para o primeiro caso do Geral.
+        ready = [part for part in compatible_destinations(effect)
+                 if (part == 'strip' and tuya_ready()) or
+                    (part != 'strip' and config.get('pc_sync'))]
+        allowed = compatible_destinations(effect)
+        v.effect_targets.set(','.join(ready or allowed[:1]))
+
     def load_selection(*_):
         state['loading'] = True
         sel = selections[v.target.get()]
@@ -219,10 +237,12 @@ def main():
             value = sel.get(key, default[key])
             getattr(v, key).set(speed_percent(value) if key == 'speed' else value)
         state['loading'] = False
+        ensure_effect_targets()
 
     def store_selection(*_):
         if not state['loading']:
             selections[v.target.get()] = {key: getattr(v, key).get() for key in SEL_KEYS}
+            ensure_effect_targets()
 
     load_selection()
     v.target.trace_add('write', load_selection)
@@ -260,6 +280,11 @@ def main():
     def active_parts(target):
         return [part for part in PARTS[target]
                 if (part == 'strip' and tuya_ready()) or (part != 'strip' and config.get('pc_sync'))]
+
+    def route_parts(parts, sel, target):
+        if target != 'all':
+            return list(parts)
+        return list(route_destinations(parts, sel, v.effect_targets.get()))
 
     def tuya_commands(sel):
         mode = sel['mode']
@@ -401,6 +426,7 @@ def main():
         """Guarda o estado de cada pente para restaurar ao abrir o app."""
         sync_stick_on()
         config['selections'] = selections
+        config['effect_targets'] = list(effect_destinations('static', v.effect_targets.get()))
         config['ram_sticks'] = state['pc'].ram.snapshot()
         config['ram_selected'] = v.sticks.get()
         try:
@@ -500,6 +526,7 @@ def main():
 
     def remember():
         config['selections'] = selections
+        config['effect_targets'] = list(effect_destinations('static', v.effect_targets.get()))
         try:
             save_config(config)
         except OSError:
@@ -507,13 +534,17 @@ def main():
 
     def apply():
         target = v.target.get()
-        parts = active_parts(target)
-        if not parts:
-            return nothing_to_control()
         sel = dict(selections[target])
+        parts = route_parts(active_parts(target), sel, target)
+        if not parts:
+            if target == 'all' and sel.get('mode') == 'effect':
+                status.set('Marque ao menos um destino disponível para este efeito.')
+                return
+            return nothing_to_control()
         if target == 'all':
-            # O Geral vira a seleção de todas as abas.
-            for part in ('strip', 'board', 'ram'):
+            # Destinos fora da escolha conservam inclusive a seleção salva.
+            destinations = parts if sel.get('mode') == 'effect' else ('strip', 'board', 'ram')
+            for part in destinations:
                 selections[part] = dict(sel)
             paint_icon(sel)
         remember()
@@ -556,10 +587,12 @@ def main():
 
     def live_apply(target, positions):
         live['timer'] = None
-        parts = [p for p in active_parts(target) if p != 'strip']
-        if not parts:
-            return
         sel = dict(selections[target])
+        parts = [p for p in route_parts(active_parts(target), sel, target) if p != 'strip']
+        if not parts:
+            if target == 'all':
+                remember()
+            return
         if target == 'all':
             for part in parts:
                 selections[part] = dict(sel)
@@ -586,18 +619,25 @@ def main():
 
     for key in SEL_KEYS:
         getattr(v, key).trace_add('write', schedule_live)
+    v.effect_targets.trace_add('write', schedule_live)
 
     def quick_apply(changes, target='all', positions=None):
         """Aplica ao destino escolhido na bandeja, preservando a ordem dos comandos."""
         if state['busy']:
             tray_actions.append(lambda: quick_apply(changes, target, positions))
             return
-        parts = active_parts(target)
-        if not parts:
-            return nothing_to_control()
         sel = dict(selections[target], **changes)
-        for key in selections if target == 'all' else (target,):
+        parts = route_parts(active_parts(target), sel, target)
+        if not parts:
+            if target == 'all' and sel.get('mode') == 'effect':
+                status.set('Marque ao menos um destino disponível para este efeito.')
+                return
+            return nothing_to_control()
+        destinations = (parts if target == 'all' and sel.get('mode') == 'effect'
+                        else selections if target == 'all' else (target,))
+        for key in destinations:
             selections[key] = dict(sel)
+        selections[target] = dict(sel)
         if target == 'all' or target == v.target.get():
             load_selection()
         remember()
@@ -976,6 +1016,9 @@ def main():
                                detected=v.detected_sticks.get(), led_counts=ram.led_counts)
         return [colours.get(n, [(0, 0, 0)] * LEDS_PER_STICK) for n in names]
 
+    def board_preview(t, sel):
+        return state['pc'].board.preview(sel, t)
+
     def edit_leds():
         selection = selections['ram']
         effect = effect_of(selection)
@@ -1019,9 +1062,10 @@ def main():
 
     panel = build_panel(frame, v, pick, apply, set_power, EFFECTS,
                         lambda: results.put(('fix', None, None)),
-                        SimpleNamespace(preview=ram_preview, open_order=open_stick_order,
-                                        toggle=toggle_stick, only_selected=only_selected,
-                                        strip_ready=tuya_ready, edit_leds=edit_leds))
+                        SimpleNamespace(preview=ram_preview, board_preview=board_preview,
+                                        open_order=open_stick_order, toggle=toggle_stick,
+                                        only_selected=only_selected, strip_ready=tuya_ready,
+                                        edit_leds=edit_leds))
     set_header_icon = panel.set_icon
 
     def show():
@@ -1078,9 +1122,15 @@ def main():
         selected = None
         if config.get('pc_sync'):
             active = reactive_effects(state['pc'].ram.snapshot().values())
-            if root.state() == 'normal' and v.target.get() == 'ram':
-                selected = effect_of(selections['ram'])
-                if selected in REACTIVE_EFFECTS:
+            board = state['pc'].board.selection()
+            if board is not None and effect_of(board) in REACTIVE_EFFECTS:
+                active.add(effect_of(board))
+            if root.state() == 'normal' and v.target.get() in ('all', 'ram'):
+                target = v.target.get()
+                selected = effect_of(selections[target])
+                pc_selected = target == 'ram' or any(
+                    part != 'strip' for part in effect_destinations(selected, v.effect_targets.get()))
+                if selected in REACTIVE_EFFECTS and pc_selected:
                     active.add(selected)
         sources.set_active(active)
         status_text = sources.status(selected) if selected in REACTIVE_EFFECTS else ''
@@ -1152,6 +1202,9 @@ def main():
             ram.restore(config['ram_sticks'])
             sync_stick_on()
         root.after(2000, restore_sticks)
+    if config.get('pc_sync') and software_board_effect(effect_of(selections['board'])):
+        # Efeitos por software não permanecem na placa quando o app é fechado.
+        root.after(2200, lambda: state['pc'].board.restore(dict(selections['board'])))
     if not ready:
         root.after(200, settings)
     if startup_launch and ready:

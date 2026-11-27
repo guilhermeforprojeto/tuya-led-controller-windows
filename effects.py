@@ -59,6 +59,45 @@ PER_LED_EFFECTS = frozenset(('led_static', 'led_breath'))
 STILL_EFFECTS = frozenset(('static', 'led_static'))
 REQUIRED_STICKS = {key: 4 for key, *_ in FOUR_STICK_EFFECTS}
 
+# Destinos no Geral. A fita aceita somente as cenas Tuya; a placa recebe os
+# efeitos clássicos por hardware e os demais por software, exceto os que foram
+# desenhados para a geometria específica de quatro pentes.
+DESTINATIONS = ('ram', 'board', 'strip')
+STRIP_EFFECT_KEYS = frozenset(key for key, *_ in EFFECTS)
+BOARD_SOFTWARE_EFFECTS = frozenset(key for key, *_ in MEMORY_EFFECTS) - frozenset(REQUIRED_STICKS)
+
+
+def compatible_destinations(effect):
+    allowed = set(DESTINATIONS)
+    if effect in REQUIRED_STICKS:
+        allowed.discard('board')
+    if effect not in STRIP_EFFECT_KEYS:
+        allowed.discard('strip')
+    return tuple(destination for destination in DESTINATIONS if destination in allowed)
+
+
+def effect_destinations(effect, selected=None):
+    """Filtra a seleção múltipla do Geral pela compatibilidade do efeito."""
+    if selected is None:
+        selected = DESTINATIONS
+    if isinstance(selected, str):
+        selected = selected.split(',')
+    selected = set(selected)
+    return tuple(destination for destination in compatible_destinations(effect)
+                 if destination in selected)
+
+
+def software_board_effect(effect):
+    return effect in BOARD_SOFTWARE_EFFECTS
+
+
+def route_destinations(parts, selection, selected):
+    """No Geral, um efeito só alcança os destinos marcados e compatíveis."""
+    if selection.get('mode') != 'effect':
+        return tuple(parts)
+    chosen = effect_destinations(selection.get('effect', 'static'), selected)
+    return tuple(part for part in parts if part in chosen)
+
 
 def memory_effect_available(effect, detected, selected=None):
     required = REQUIRED_STICKS.get(effect)

@@ -35,6 +35,7 @@ class PcRgbTests(unittest.TestCase):
         self.factory = Mock(return_value=self.client)
         self.pc = PcLighting(client_factory=self.factory)
         self.pc.ram.autostart = False
+        self.pc.board.autostart = False
 
     def last_colours(self, dev):
         return dev.set_colors.call_args.args[0]
@@ -65,6 +66,54 @@ class PcRgbTests(unittest.TestCase):
         board_mode = self.devs[0].set_mode.call_args.args[0]
         self.assertEqual((board_mode.name, board_mode.colors, board_mode.speed), ('Breathing', [(255, 0, 0)], 0))
         self.devs[0].set_color.assert_not_called()  # cor vai no próprio modo
+
+    def test_board_equalizer_and_ram_share_the_same_audio_input(self):
+        meter = Mock(return_value={'audio': (0.1, 0.2, 0.3, 0.9)})
+        self.pc.board.inputs = self.pc.ram.inputs = meter
+        selection = {'mode': 'effect', 'effect': 'audio', 'brightness': 100}
+        self.assertEqual(self.pc.apply_selection(selection, (0, 1)), 3)
+        self.assertIs(self.pc.board.inputs, self.pc.ram.inputs)
+        self.pc.board._send(0)
+        self.pc.ram._send(0)
+        board_colours = self.last_colours(self.devs[0])
+        self.assertEqual(len(board_colours), 5)
+        self.assertTrue(any(any(colour) for colour in board_colours))
+        self.assertEqual(self.devs[0].set_mode.call_args.args[0].name, 'Direct')
+        self.devs[0].set_color.assert_not_called()
+        for stick in (self.devs[1], self.devs[3]):
+            self.assertTrue(any(any(colour) for colour in self.last_colours(stick)))
+        self.assertGreaterEqual(meter.call_count, 2)
+
+    def test_board_software_effect_uses_reported_led_count_without_four_stick_rule(self):
+        self.devs[0].leds = [None] * 9
+        selection = {'mode': 'effect', 'effect': 'aurora', 'brightness': 100}
+        self.assertEqual(self.pc.apply_selection(selection, (0,)), 1)
+        self.pc.board._send(0)
+        self.assertEqual(len(self.last_colours(self.devs[0])), 9)
+        self.assertTrue(any(any(colour) for colour in self.last_colours(self.devs[0])))
+
+    def test_board_ignores_addressable_headers_with_zero_leds(self):
+        header = device(8, 0, 'Addressable RGB Header 1')
+        header.leds = []
+        self.devs.append(header)
+        selection = {'mode': 'effect', 'effect': 'audio', 'brightness': 100}
+        self.assertEqual(self.pc.apply_selection(selection, (0,)), 1)
+        self.pc.board._send(0)
+        header.set_mode.assert_not_called()
+        header.set_colors.assert_not_called()
+        self.assertEqual(len(self.last_colours(self.devs[0])), 5)
+
+    def test_hardware_selection_stops_board_software_animation(self):
+        audio = {'mode': 'effect', 'effect': 'audio', 'brightness': 100}
+        self.pc.apply_selection(audio, (0,))
+        self.pc.board._send(0)
+        self.devs[0].set_colors.reset_mock()
+        self.pc.apply_selection({'mode': 'effect', 'effect': 'breathing', 'colour': '#ff0000',
+                                 'brightness': 100}, (0,))
+        self.assertIsNone(self.pc.board.selection())
+        self.pc.board._send(1)
+        self.devs[0].set_colors.assert_not_called()
+        self.assertEqual(self.devs[0].set_mode.call_args.args[0].name, 'Breathing')
 
     def test_ram_sticks_in_address_order_and_direct(self):
         self.assertEqual(self.pc.ram.addresses(), ['0x70', '0x71'])
