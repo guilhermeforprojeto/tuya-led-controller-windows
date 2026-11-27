@@ -11,6 +11,7 @@ import time
 import urllib.request
 import urllib.parse
 import urllib.error
+from collections import deque
 from pathlib import Path
 
 ENDPOINT = 'https://openapi.tuyaus.com'
@@ -170,6 +171,7 @@ def main():
     frame = ttk.Frame(root, padding=18)
     frame.pack(fill='both', expand=True)
     tasks, results = queue.Queue(), queue.Queue()
+    tray_actions = deque()
     def openrgb_launcher():
         exe = find_openrgb(config.get('openrgb_path'))
         if not exe:
@@ -178,7 +180,7 @@ def main():
         launch_openrgb(exe)
 
     from types import SimpleNamespace
-    from effects import EFFECTS, REACTIVE_EFFECTS, SPEEDS, speed_percent, tuya_scene
+    from effects import EFFECTS, REACTIVE_EFFECTS, speed_percent, tuya_scene
 
     # Seleção salva por aba: cor, branco ou efeito, com brilho e velocidade.
     last = config.get('last') or {}
@@ -274,7 +276,7 @@ def main():
     def stick_positions():
         return [int(c) for c in v.sticks.get() if c.isdigit()] or None
 
-    def make_job(parts, sel_for, power_on=None, sticks_only=False):
+    def make_job(parts, sel_for, power_on=None, positions=None):
         """Monta o trabalho do worker. sel_for(part) devolve a seleção da parte.
         Os dados são copiados aqui, na thread da interface."""
         steps = []
@@ -290,7 +292,6 @@ def main():
                 steps.append((NAMES['board'], lambda s=sel: state['pc'].apply_selection(s, (0,))))
         if 'ram' in parts:
             # Na aba Memórias, só os pentes escolhidos; nas outras, todos.
-            positions = stick_positions() if sticks_only else None
             sel = dict(sel_for('ram'))
             if power_on is None:
                 steps.append((NAMES['ram'], lambda s=sel, p=positions:
@@ -381,26 +382,14 @@ def main():
                     else:
                         report(value)
                     continue
-                if cb == 'show':
-                    show()
-                    continue
                 if cb == 'quit':
                     quit_app()
                     return
-                if cb == 'power':
-                    set_power(value, 'all')
-                    continue
-                if cb == 'quick':
-                    quick_apply(value)
-                    continue
                 if cb == 'conflicts':
                     show_conflicts(value)
                     continue
                 if cb == 'fix':
                     open_conflicts()
-                    continue
-                if cb == 'auto':
-                    open_automation()
                     continue
                 if cb == 'flyout':
                     state['flyout'].toggle()
@@ -445,12 +434,14 @@ def main():
                         cb(value)
         except queue.Empty:
             pass
+        while tray_actions and not state['busy']:
+            tray_actions.popleft()()
         root.after(100, poll)
 
     def nothing_to_control():
         status.set('Nada para controlar nesta aba. Configure a Tuya ou ative a placa-mãe e memórias.')
 
-    def set_power(value, target=None):
+    def set_power(value, target=None, positions=None):
         target = target or v.target.get()
         parts = active_parts(target)
         if not parts:
@@ -461,7 +452,9 @@ def main():
                 power.set('Fita: ligada' if value else 'Fita: desligada')
             report(result)
         # Ligar no PC restaura a seleção salva de cada parte (e de cada pente).
-        submit(make_job(parts, lambda part: selections[part], value, sticks_only=target == 'ram'), done)
+        if target == 'ram' and positions is None:
+            positions = stick_positions()
+        submit(make_job(parts, lambda part: selections[part], value, positions), done)
 
     def remember():
         config['selections'] = selections
@@ -487,7 +480,8 @@ def main():
             if 'strip' in parts:
                 power.set('Fita: ligada')
             report(result)
-        submit(make_job(parts, lambda part: sel, sticks_only=target == 'ram'), done)
+        positions = stick_positions() if target == 'ram' else None
+        submit(make_job(parts, lambda part: sel, positions=positions), done)
 
     # ---- Aplicação ao vivo: placa-mãe e memórias (OpenRGB, no próprio PC) mudam
     # ao selecionar; a fita (nuvem Tuya) continua esperando o Aplicar.
@@ -551,27 +545,29 @@ def main():
     for key in SEL_KEYS:
         getattr(v, key).trace_add('write', schedule_live)
 
-    def quick_apply(changes):
-        """Atalho da bandeja: aplica a mudança em tudo (aba Geral)."""
+    def quick_apply(changes, target='all', positions=None):
+        """Aplica ao destino escolhido na bandeja, preservando a ordem dos comandos."""
         if state['busy']:
-            # Envio em andamento: guarda o último pedido e manda em seguida.
-            state['pending'] = lambda c=changes: not state['busy'] and (quick_apply(c) or True)
+            tray_actions.append(lambda: quick_apply(changes, target, positions))
             return
-        parts = active_parts('all')
+        parts = active_parts(target)
         if not parts:
             return nothing_to_control()
-        sel = dict(selections['all'], **changes)
-        for key in ('all', 'strip', 'board', 'ram'):
+        sel = dict(selections[target], **changes)
+        for key in selections if target == 'all' else (target,):
             selections[key] = dict(sel)
-        load_selection()
+        if target == 'all' or target == v.target.get():
+            load_selection()
         remember()
-        paint_icon(sel)
+        if target == 'all':
+            paint_icon(sel)
 
         def done(result):
             if 'strip' in parts:
                 power.set('Fita: ligada')
             report(result)
-        submit(make_job(parts, lambda part: sel), done)
+        submit(make_job(parts, lambda part: sel, positions=positions), done)
+        state['flyout'].refresh()
 
     # Conflitos: outros programas que trocam as cores da placa e das memórias.
     state['conflicts'] = []
@@ -626,6 +622,8 @@ def main():
         win = state['conflict_win']
         if win and win.win.winfo_exists():
             win.refresh(found)
+        if state.get('flyout'):
+            state['flyout'].refresh()
         try:
             icon.title = ('⚠ Programas interferindo · ' if serious else '') + 'Controle LED · PC'
             icon.update_menu()
@@ -1017,77 +1015,43 @@ def main():
             v.source_status.set(status_text)
         root.after(180, update_sources)
 
-    from effects import QUICK_COLOURS, QUICK_BRIGHTNESS
-
-    def quick(changes):
-        return lambda *_: results.put(('quick', changes, None))
-
-    def is_current(test):
-        return lambda _item: test(selections['all'])
-
-    colour_items = [pystray.MenuItem(
-        name, quick({'mode': 'colour', 'colour': hex_}),
-        checked=is_current(lambda s, h=hex_: s['mode'] == 'colour' and s['colour'].lower() == h),
-        radio=True) for name, hex_ in QUICK_COLOURS]
-    white_items = [pystray.MenuItem(
-        name, quick({'mode': 'white', 'temperature': temp}),
-        checked=is_current(lambda s, t=temp: s['mode'] == 'white' and s['temperature'] == t),
-        radio=True) for name, temp in (('Branco quente', 0), ('Branco neutro', 500), ('Branco frio', 1000))]
-    effect_items = [pystray.MenuItem(
-        label, quick({'mode': 'effect', 'effect': key}),
-        checked=is_current(lambda s, k=key: s['mode'] == 'effect' and s['effect'] == k),
-        radio=True) for key, label, *_ in EFFECTS if key != 'static']
-    speed_items = [pystray.MenuItem(
-        label, quick({'speed': speed_percent(key)}),
-        checked=is_current(lambda s, k=key: speed_percent(s['speed']) == speed_percent(k)),
-        radio=True) for key, label in SPEEDS]
-    bright_items = [pystray.MenuItem(
-        f'{value}%', quick({'brightness': value}),
-        checked=is_current(lambda s, b=value: s['brightness'] == b),
-        radio=True) for value in QUICK_BRIGHTNESS]
-
     paint_window_icon(selections['all'])
 
-    # Botão direito no ícone: painel no visual do app em vez do menu nativo.
-    def flyout_quick(changes):
-        quick_apply(changes)
-        flyout.refresh()
-
-    def flyout_pick():
+    def flyout_show(target):
+        v.target.set(target)
         show()
-        open_picker(selections['all'].get('colour'),
-                    lambda c: quick_apply({'mode': 'colour', 'colour': c}))
+
+    def flyout_pick(target, positions):
+        flyout_show(target)
+        open_picker(selections[target].get('colour'),
+                    lambda c: quick_apply({'mode': 'colour', 'colour': c}, target, positions))
+
+    def flyout_power(on, target, positions):
+        if state['busy']:
+            tray_actions.append(lambda: set_power(on, target, positions))
+        else:
+            set_power(on, target, positions)
+
+    def flyout_subtitle(target):
+        if target in ('board', 'ram'):
+            return 'Placa-mãe · OpenRGB' if target == 'board' else 'Memórias · OpenRGB'
+        profile = state['profile_label']
+        return power.get() + (' · Perfil: ' + profile if target == 'all' and profile else '')
 
     flyout = TrayFlyout(root, SimpleNamespace(
-        selection=lambda: dict(selections['all']),
-        quick=flyout_quick, pick_colour=flyout_pick,
-        power=lambda on: set_power(on, 'all'),
-        open_main=show, open_auto=open_automation, open_conflicts=open_conflicts,
-        quit=quit_app, warning=v.warning_short, status=status,
-        subtitle=lambda: power.get() + (' · Perfil: ' + state['profile_label']
-                                        if state['profile_label'] else ''),
-        icon_image=lambda size: ImageTk.PhotoImage(draw_icon(size=size, **live_art(selections['all'])))))
+        selection=lambda target: dict(selections[target]),
+        targets=lambda: [key for key in PARTS if key == 'all' or active_parts(key)],
+        sticks=v.sticks, stick_count=v.stick_count,
+        quick=quick_apply, pick_colour=flyout_pick, power=flyout_power,
+        open_main=flyout_show, open_auto=open_automation, open_conflicts=open_conflicts,
+        quit=quit_app, warning=v.warning_short, status=status, subtitle=flyout_subtitle,
+        icon_image=lambda target, size: ImageTk.PhotoImage(draw_icon(size=size, **live_art(selections[target])))))
     state['flyout'] = flyout
     IconClass = (tray_icon_class(lambda: results.put(('flyout', None, None)))
                  if os.name == 'nt' else pystray.Icon)
     icon = IconClass('ControleLED', draw_icon(size=64, **icon_for(selections['all'])),
                         'Controle LED · PC', menu=pystray.Menu(
-        pystray.MenuItem('Abrir controles', lambda *_: results.put(('show', None, None)), default=True),
-        pystray.MenuItem('⚠ Programas interferindo nos LEDs…', lambda *_: results.put(('fix', None, None)),
-                         visible=lambda _item: bool(state['alerts'])),
-        pystray.MenuItem(lambda _item: 'Perfil ativo: ' + state['profile_label'], None,
-                         enabled=False, visible=lambda _item: bool(state['profile_label'])),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem('Cores', pystray.Menu(*colour_items, pystray.Menu.SEPARATOR, *white_items)),
-        pystray.MenuItem('Efeitos', pystray.Menu(*effect_items, pystray.Menu.SEPARATOR,
-                                                 pystray.MenuItem('Velocidade', pystray.Menu(*speed_items)))),
-        pystray.MenuItem('Brilho', pystray.Menu(*bright_items)),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem('Ligar', lambda *_: results.put(('power', True, None))),
-        pystray.MenuItem('Desligar', lambda *_: results.put(('power', False, None))),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem('Rotinas e perfis…', lambda *_: results.put(('auto', None, None))),
-        pystray.Menu.SEPARATOR,
+        pystray.MenuItem('Abrir painel', lambda *_: results.put(('flyout', None, None)), default=True),
         pystray.MenuItem('Sair', lambda *_: results.put(('quit', None, None)))))
     threading.Thread(target=icon.run, daemon=True).start()
     root.protocol('WM_DELETE_WINDOW', root.withdraw)

@@ -87,7 +87,7 @@ Clique em **Salvar e testar conexão**. Depois:
 - **Abas de dispositivo:** Geral, Fita, Placa-mãe e Memórias. Cada aba guarda a própria cor, o brilho e o efeito. **Aplicar em Geral** envia a mesma seleção para todos e a copia para as outras abas. Ligar/Desligar valem para a aba aberta, e o menu da bandeja liga/desliga tudo.
 - **Modos:** Cor, Branco e Efeitos.
 - **Programas que interferem nos LEDs:** use um controlador de iluminação por vez. **Opções → Programas que interferem nos LEDs** lista processos com nome e PID, serviços e componentes instalados. Compare o PID na aba **Detalhes** do Gerenciador de Tarefas. Os auxiliares `ArmourySocketServer.exe` e `ArmouryHtmlDebugServer.exe`, quando encontrados sem o controlador ou o app principal da ASUS, aparecem nessa lista sem gerar alerta. **Parar como administrador** pede confirmação do UAC para a ação e verifica depois se os processos pararam. A desinstalação é uma ação separada.
-- **Painel da bandeja:** clique com o botão direito no ícone perto do relógio para abrir um painel no visual do app: cores, brancos, efeitos, brilho, ligar/desligar, aviso de conflitos e atalhos. Vale para tudo, como a aba Geral. Clique fora ou Esc para fechar; clique simples abre a janela.
+- **Painel da bandeja:** clique no ícone perto do relógio para abrir os controles rápidos. Escolha **Geral**, **Fita**, **Placa-mãe** ou **Memórias**. Em **Memórias**, marque os pentes que deseja controlar. O painel oferece cor, branco, efeito, brilho e velocidade, além de ligar e desligar. **Abrir controles** abre a janela na aba escolhida. Clique fora ou pressione Esc para fechar.
 - **Rotinas por horário:** em Opções → Rotinas e perfis (ou no painel da bandeja). Escolha horário, dias e ação: aplicar a cor/efeito atual, ligar ou desligar. O PC precisa estar ligado no horário.
 - **Perfis por jogo ou app:** escolha um programa aberto na lista (ou digite o .exe) e a cor/efeito. Enquanto ele estiver aberto (ou só em primeiro plano), os LEDs mudam; quando fecha, voltam às cores de antes. O primeiro perfil da lista tem prioridade.
 - **Efeitos predefinidos:** Estático, Respirar, Piscar, Arco-íris, Ciclo de cores, Perseguição e Cintilar. A barra de velocidade ajusta os efeitos com ritmo próprio. A fita usa cenas Tuya (`scene_data_v2`), a placa-mãe usa os modos do OpenRGB, e as memórias têm efeitos calculados pelo aplicativo. Respirar, Piscar e Perseguição usam a cor escolhida.
@@ -187,7 +187,7 @@ estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga 
 - Os efeitos das memórias são calculados pelo próprio app (cerca de 30 quadros por
   segundo), por isso ficam em ordem e sincronizados. A prévia da janela mostra o
   mesmo efeito, no mesmo ritmo; o ícone da barra fica fixo, na cor escolhida.
-- Na lista **Memórias → Efeitos**, escolha **Aurora**, **Algodão-doce**, **Pôr do sol neon**,
+- Em **Memórias → Efeitos**, o seletor agrupa opções em **Clássicos**, **Fluidos**, **Reativos** e **Temáticos**. Escolha **Aurora**, **Algodão-doce**, **Pôr do sol neon**,
   **Mar profundo**, **Cyberpunk**, **Noite estrelada**, **Matrix** ou **Fogo / Lava**.
   A barra **Velocidade** ajusta o ritmo de 0% (mais lento) a 100% (mais rápido).
 - **Ambilight** acompanha as cores da tela principal. **Equalizador** usa a saída de áudio

@@ -1,4 +1,4 @@
-"""Painel rápido da bandeja (botão direito no ícone), no visual do app.
+"""Painel rápido da bandeja no visual do app.
 
 Substitui o menu nativo do Windows. É montado uma vez e só mostrado/escondido,
 então abre na hora; mostra "Enviando…/Aplicado" para cada toque.
@@ -6,30 +6,32 @@ então abre na hora; mostra "Enviando…/Aplicado" para cada toque.
 import ctypes
 import time
 import tkinter as tk
+from tkinter import ttk
 
-from effects import EFFECTS
+from effects import REACTIVE_EFFECTS, speed_percent
 from interface import (BG, TEXT, MUTED, ACCENT, FONT, DISPLAY, PillButton,
-                       ChipGrid, Slider, Swatches, section, warning_banner)
+                       ChipGrid, EffectPicker, Segmented, Slider, StickChips, Swatches,
+                       section, warning_banner)
 from palettes import FAVOURITES
 
-WIDTH = 340
+WIDTH = 372
 WHITES = [('0', 'Quente'), ('500', 'Neutro'), ('1000', 'Frio')]
+SCOPES = [('all', 'Geral'), ('strip', 'Fita'), ('board', 'Placa-mãe'), ('ram', 'Memórias')]
 
 
 class SmallSwatches(Swatches):
     SIZE, GAP = 24, 8
 
 
-def tray_icon_class(on_right_click):
-    """Ícone da bandeja em que o botão direito chama on_right_click
-    em vez de abrir o menu nativo."""
+def tray_icon_class(on_click):
+    """Abre o mesmo painel nos cliques esquerdo e direito da bandeja."""
     from pystray import _win32
-    rbutton_up = getattr(_win32.win32, 'WM_RBUTTONUP', 0x0205)
+    buttons = (_win32.win32.WM_LBUTTONUP, getattr(_win32.win32, 'WM_RBUTTONUP', 0x0205))
 
     class TrayIcon(_win32.Icon):
         def _on_notify(self, wparam, lparam):
-            if lparam == rbutton_up:
-                on_right_click()
+            if lparam in buttons:
+                on_click()
                 return
             return super()._on_notify(wparam, lparam)
     return TrayIcon
@@ -45,8 +47,7 @@ def _round_corners(win):
         pass
 
 
-def _place(win, width, height):
-    """Abre perto do cursor, dentro da área útil (sem cobrir a barra de tarefas)."""
+def _anchor(win):
     try:
         import win32api
         cx, cy = win32api.GetCursorPos()
@@ -55,6 +56,14 @@ def _place(win, width, height):
     except Exception:
         cx, cy = win.winfo_pointerxy()
         left, top, right, bottom = 0, 0, win.winfo_screenwidth(), win.winfo_screenheight()
+    return cx, cy, left, top, right, bottom
+
+
+def _place(win, height, anchor):
+    """Mantém o painel na mesma âncora ao trocar seções ou abrir o seletor."""
+    cx, cy, left, top, right, bottom = anchor
+    width = min(WIDTH, right - left - 16)
+    height = min(height, bottom - top - 16)
     x = max(left + 8, min(cx - width // 2, right - width - 8))
     y = bottom - height - 8 if cy > (top + bottom) / 2 else top + 8
     win.geometry(f'{width}x{height}+{x}+{y}')
@@ -62,15 +71,12 @@ def _place(win, width, height):
 
 class TrayFlyout:
     def __init__(self, root, ctx):
-        """ctx: selection(), quick(changes), power(on), pick_colour(), open_main(),
-        open_auto(), open_conflicts(), quit(), warning (StringVar curta), status
-        (StringVar), subtitle(), icon_image(size)."""
         self.root, self.ctx = root, ctx
         self.win = None
         self.visible = False
         self.closed_at = 0
         self._syncing = False
-        self._debounce = None
+        self._slider_timer = self._pending_sliders = self._resize_job = None
 
     # ---- abrir/fechar
     def toggle(self):
@@ -82,21 +88,15 @@ class TrayFlyout:
     def show(self):
         if self.win is None:
             self._build()
-        self._sync()
+        self._origin = _anchor(self.win)
+        self._sync(reset_view=True)
         win = self.win
-        # Os cards (ex.: aviso) ajustam a altura num evento próprio: mede até estabilizar.
-        height = 0
-        for _ in range(4):
-            win.update()
-            self.banner._fit()  # oculto, o card não recebe <Configure>
-            if win.winfo_reqheight() == height:
-                break
-            height = win.winfo_reqheight()
-            _place(win, WIDTH, height)
-        win.deiconify()
-        win.lift()
-        win.focus_force()
         self.visible = True
+        self._fit()
+        win.deiconify()
+        _round_corners(win)
+        win.lift()
+        self.target_control.focus_force()
 
     def prepare(self):
         """Monta o painel com antecedência (a primeira abertura também fica instantânea)."""
@@ -105,8 +105,10 @@ class TrayFlyout:
 
     def hide(self):
         if self.win is not None and self.visible:
-            self.win.withdraw()
             self.visible = False
+            self.effect_picker.close()
+            self._flush_sliders()
+            self.win.withdraw()
             self.closed_at = time.time()
 
     close = hide
@@ -121,10 +123,54 @@ class TrayFlyout:
         if focused is None or not str(focused).startswith(str(self.win)):
             self.hide()
 
-    # ---- montagem (uma vez)
+    def _request_fit(self):
+        if self.visible and self._resize_job is None:
+            self._resize_job = self.win.after_idle(self._fit)
+
+    def _fit(self):
+        self._resize_job = None
+        if self.visible:
+            self.win.update_idletasks()
+            height = self.content.winfo_reqheight()
+            self.viewport.configure(scrollregion=(0, 0, self.content.winfo_width(), height))
+            overflow = height > self._origin[5] - self._origin[3] - 16
+            if overflow and not self.scrollbar.winfo_manager():
+                self.scrollbar.pack(side='right', fill='y', before=self.viewport)
+            elif not overflow:
+                self.scrollbar.pack_forget()
+                self.viewport.yview_moveto(0)
+            _place(self.win, height, self._origin)
+
+    def _scroll(self, event):
+        if self.scrollbar.winfo_manager():
+            self.viewport.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+            return 'break'
+
+    def _ensure_visible(self, event):
+        widget = event.widget
+        if not self.visible or not self.scrollbar.winfo_manager() or not str(widget).startswith(str(self.content) + '.'):
+            return
+        offset = widget.winfo_rooty() - self.viewport.winfo_rooty()
+        bottom = offset + widget.winfo_height()
+        viewport_height = self.viewport.winfo_height()
+        if offset < 0 or bottom > viewport_height:
+            movement = offset - 4 if offset < 0 else bottom - viewport_height + 4
+            position = self.viewport.canvasy(0) + movement
+            self.viewport.yview_moveto(max(0, position) / self.content.winfo_reqheight())
+
     def _send(self, changes):
         if not self._syncing:
-            self.ctx.quick(changes)
+            self._flush_sliders()
+            target = self.target.get()
+            self.ctx.quick(changes, target, self._positions(target))
+
+    def _positions(self, target):
+        return tuple(int(item) for item in self.ctx.sticks.get() if item.isdigit()) if target == 'ram' else None
+
+    def _power(self, on):
+        self._flush_sliders()
+        target = self.target.get()
+        self.ctx.power(on, target, self._positions(target))
 
     def _build(self):
         ctx = self.ctx
@@ -132,8 +178,14 @@ class TrayFlyout:
         win.withdraw()
         win.overrideredirect(True)
         win.attributes('-topmost', True)
-        box = tk.Frame(win, bg=BG, padx=18, pady=16)
-        box.pack(fill='both', expand=True)
+        self.viewport = tk.Canvas(win, bg=BG, bd=0, highlightthickness=0, yscrollincrement=24)
+        self.viewport.pack(side='left', fill='both', expand=True)
+        self.scrollbar = ttk.Scrollbar(win, orient='vertical', command=self.viewport.yview)
+        self.viewport.configure(yscrollcommand=self.scrollbar.set)
+        box = self.content = tk.Frame(self.viewport, bg=BG, padx=18, pady=16)
+        content = self.viewport.create_window(0, 0, window=box, anchor='nw')
+        self.viewport.bind('<Configure>', lambda e: self.viewport.itemconfigure(content, width=e.width))
+        box.bind('<Configure>', lambda _: self._request_fit())
 
         def label(parent, text='', fg=MUTED, font=None, **kw):
             return tk.Label(parent, text=text, bg=parent.cget('bg'), fg=fg,
@@ -151,58 +203,73 @@ class TrayFlyout:
         self.anchor = head
         self.banner = warning_banner(box, ctx.warning, self._then(ctx.open_conflicts), wraplength=170)
 
+        self.target = tk.StringVar(win, 'all')
+        self.target_control = Segmented(box, self.target, SCOPES, height=34, font_size=8)
+        self.target_control.pack(fill='x', pady=(14, 0))
+        self.stick_control = StickChips(box, ctx.sticks, ctx.stick_count, height=31)
+
         power = tk.Frame(box, bg=BG)
-        power.pack(fill='x', pady=(16, 0))
-        PillButton(power, 'Ligar', lambda: ctx.power(True), height=36).pack(
+        self.power_row = power
+        power.pack(fill='x', pady=(10, 0))
+        PillButton(power, 'Ligar', lambda: self._power(True), height=35).pack(
             side='left', expand=True, fill='x', padx=(0, 4))
-        PillButton(power, 'Desligar', lambda: ctx.power(False), height=36).pack(
+        PillButton(power, 'Desligar', lambda: self._power(False), height=35).pack(
             side='left', expand=True, fill='x', padx=(4, 0))
 
-        section(box, 'Cor')
+        self.view = tk.StringVar(win, 'colour')
+        Segmented(box, self.view, [('colour', 'Cor e branco'), ('effect', 'Efeitos')],
+                  height=32).pack(fill='x', pady=(14, 0))
+        controls = tk.Frame(box, bg=BG)
+        controls.pack(fill='x', pady=(10, 0))
+        self.colour_controls = tk.Frame(controls, bg=BG)
         self.colour = tk.StringVar()
-        SmallSwatches(box, self.colour, FAVOURITES, self._then(ctx.pick_colour)).pack(fill='x')
+        SmallSwatches(self.colour_controls, self.colour, FAVOURITES,
+                      self._then(lambda: ctx.pick_colour(self.target.get(), self._positions(self.target.get())))).pack(fill='x')
         self.colour.trace_add('write', lambda *_: self.colour.get() and
                               self._send({'mode': 'colour', 'colour': self.colour.get()}))
         self.white = tk.StringVar()
-        ChipGrid(box, self.white, WHITES, columns=3, chip_h=30).pack(fill='x', pady=(10, 0))
+        ChipGrid(self.colour_controls, self.white, WHITES, columns=3, chip_h=30).pack(fill='x', pady=(8, 0))
         self.white.trace_add('write', lambda *_: self.white.get() and
                              self._send({'mode': 'white', 'temperature': int(self.white.get())}))
 
-        section(box, 'Efeito')
-        self.effect = tk.StringVar()
-        ChipGrid(box, self.effect, [(k, n) for k, n, *_ in EFFECTS if k != 'static'],
-                 columns=3, chip_h=30).pack(fill='x')
-        self.effect.trace_add('write', lambda *_: self.effect.get() and
-                              self._send({'mode': 'effect', 'effect': self.effect.get()}))
+        self.effect = tk.StringVar(win)
+        self.effect_picker = EffectPicker(controls, self.effect, on_layout=self._request_fit)
+        self.speed_controls = tk.Frame(controls, bg=BG)
+        self.speed_value = section(self.speed_controls, 'Velocidade', '')
+        self.speed = tk.IntVar(win, 50)
+        Slider(self.speed_controls, self.speed, 0, 100, step=5).pack(fill='x')
 
         self.percent = section(box, 'Brilho', '')
         self.bright = tk.IntVar(value=100)
         Slider(box, self.bright, 1, 100, step=5).pack(fill='x')
-        self.bright.trace_add('write', self._brightness_changed)
+        self.bright.trace_add('write', lambda *_: self._slider_changed('brightness', self.bright, self.percent))
+        self.speed.trace_add('write', lambda *_: self._slider_changed('speed', self.speed, self.speed_value))
+        self.effect.trace_add('write', self._effect_changed)
+        self.target.trace_add('write', self._target_changed)
+        self.view.trace_add('write', lambda *_: self._layout() if not self._syncing else None)
 
         label(box, textvariable=ctx.status, wraplength=300, justify='left',
               anchor='w').pack(fill='x', pady=(14, 0))
+        ctx.status.trace_add('write', lambda *_: self._request_fit())
 
         foot = tk.Frame(box, bg=BG)
         foot.pack(fill='x', pady=(12, 0))
-        for text, fn, side in [('Abrir controles', ctx.open_main, 'left'),
+        for text, fn, side in [('Abrir controles', lambda: ctx.open_main(self.target.get()), 'left'),
                                ('Rotinas e perfis', ctx.open_auto, 'left'),
                                ('Sair', ctx.quit, 'right')]:
             base = ACCENT if side == 'left' else MUTED
-            link = label(foot, text, fg=base, cursor='hand2')
+            link = label(foot, text, fg=base, cursor='hand2', takefocus=True)
             link.pack(side=side, padx=(0, 14) if side == 'left' else 0)
             link.bind('<Button-1>', lambda _e, f=fn: self._then(f)())
+            link.bind('<Return>', lambda _e, f=fn: self._then(f)())
             link.bind('<Enter>', lambda _e, w=link: w.configure(fg=TEXT))
             link.bind('<Leave>', lambda _e, w=link, c=base: w.configure(fg=c))
 
         win.bind('<Escape>', lambda _: self.hide())
         win.bind('<FocusOut>', lambda _: win.after(150, self._maybe_hide))
-        # Primeira exibição fora da tela para os cantos e medidas ficarem prontos.
-        win.geometry(f'{WIDTH}x600+-4000+-4000')
-        win.deiconify()
-        win.update()
-        _round_corners(win)
-        win.withdraw()
+        win.bind('<FocusIn>', self._ensure_visible)
+        win.bind('<MouseWheel>', self._scroll)
+        self._sync(reset_view=True)
 
     def _then(self, fn):
         def run(*_):
@@ -210,42 +277,92 @@ class TrayFlyout:
             fn()
         return run
 
-    def _brightness_changed(self, *_):
-        self.percent.configure(text=f'{self.bright.get()}%')
+    def _slider_changed(self, key, variable, label):
+        label.configure(text=f'{variable.get()}%')
         if self._syncing:
             return
-        if self._debounce:
-            self.win.after_cancel(self._debounce)
-        # Espera parar de arrastar para não enfileirar vários envios.
-        self._debounce = self.win.after(350, lambda: self.ctx.quick({'brightness': self.bright.get()}))
+        target = self.target.get()
+        positions = self._positions(target)
+        if self._pending_sliders and self._pending_sliders[:2] != (target, positions):
+            self._flush_sliders()
+        if self._pending_sliders is None:
+            self._pending_sliders = (target, positions, {})
+        self._pending_sliders[2][key] = variable.get()
+        if self._slider_timer is not None:
+            self.win.after_cancel(self._slider_timer)
+        self._slider_timer = self.win.after(280 if target in ('strip', 'all') else 100, self._flush_sliders)
 
-    def _sync(self):
+    def _flush_sliders(self):
+        if self._slider_timer is not None:
+            self.win.after_cancel(self._slider_timer)
+            self._slider_timer = None
+        if self._pending_sliders:
+            target, positions, changes = self._pending_sliders
+            self._pending_sliders = None
+            self.ctx.quick(changes, target, positions)
+
+    def _effect_changed(self, *_):
+        if not self._syncing and self.effect.get():
+            self._layout()
+            self._send({'mode': 'effect', 'effect': self.effect.get()})
+
+    def _target_changed(self, *_):
+        if not self._syncing:
+            self._flush_sliders()
+            self.effect_picker.close()
+            self._sync(reset_view=True)
+
+    def _layout(self):
+        if self.target.get() == 'ram':
+            self.stick_control.pack(fill='x', pady=(8, 0), before=self.power_row)
+        else:
+            self.stick_control.pack_forget()
+        self.effect_picker.set_ram(self.target.get() == 'ram')
+        if self.view.get() == 'effect':
+            self.colour_controls.pack_forget()
+            if not self.effect_picker.winfo_manager():
+                self.effect_picker.pack(fill='x')
+        else:
+            self.effect_picker.close()
+            self.effect_picker.pack_forget()
+            self.colour_controls.pack(fill='x')
+        if self.view.get() == 'effect' and self.effect.get() not in REACTIVE_EFFECTS | {'', 'static'}:
+            self.speed_controls.pack(fill='x')
+        else:
+            self.speed_controls.pack_forget()
+        self._request_fit()
+
+    def _sync(self, reset_view=False):
         """Traz o painel para o estado atual sem disparar envios."""
-        sel = self.ctx.selection()
         self._syncing = True
         try:
+            available = self.ctx.targets()
+            if self.target.get() not in available:
+                self.target.set('all')
+                reset_view = True
+            self.target_control.set_visible(available)
+            target = self.target.get()
+            sel = self.ctx.selection(target)
             mode = sel.get('mode')
+            if reset_view:
+                self.view.set('effect' if mode == 'effect' else 'colour')
             self.colour.set(sel.get('colour', '') if mode == 'colour' else '')
             self.white.set(str(sel.get('temperature')) if mode == 'white' else '')
             self.effect.set(sel.get('effect', '') if mode == 'effect' else '')
-            self.bright.set(sel.get('brightness', 100))
+            if not self._pending_sliders or self._pending_sliders[0] != target:
+                self.bright.set(sel.get('brightness', 100))
+                self.speed.set(speed_percent(sel.get('speed')))
         finally:
             self._syncing = False
-        photo = self.ctx.icon_image(36)
+        photo = self.ctx.icon_image(target, 36)
         self.icon_label.configure(image=photo)
         self.icon_label.image = photo
-        self.subtitle.configure(text=self.ctx.subtitle())
+        self.subtitle.configure(text=self.ctx.subtitle(target))
         if self.ctx.warning.get():
             self.banner.pack(fill='x', pady=(14, 0), after=self.anchor)
         else:
             self.banner.pack_forget()
-
-    def refresh_icon(self):
-        """Só o ícone do cabeçalho (acompanha o efeito animado)."""
-        if self.win is not None:
-            photo = self.ctx.icon_image(36)
-            self.icon_label.configure(image=photo)
-            self.icon_label.image = photo
+        self._layout()
 
     def refresh(self):
         """Atualiza o painel aberto (ex.: depois de aplicar)."""

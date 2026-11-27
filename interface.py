@@ -12,7 +12,7 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 from fx import is_animated as fx_animated, rgb_to_hex, single as fx_single
-from effects import MEMORY_EFFECTS, REACTIVE_EFFECTS
+from effects import EFFECTS, MEMORY_EFFECTS, REACTIVE_EFFECTS
 from palettes import FAVOURITES, name_for
 from shapes import concentric, squircle_points
 
@@ -218,6 +218,172 @@ class Segmented(_Canvas):
             self.create_text(x0 + span / 2, h / 2, text=labels[key],
                              fill=TEXT if selected else MUTED,
                              font=(FONT, self.font_size, 'bold' if selected else 'normal'))
+
+
+EFFECT_GROUPS = (
+    ('classic', 'Clássicos', tuple(key for key, *_ in EFFECTS)),
+    ('fluid', 'Fluidos', ('aurora', 'cotton_candy', 'sunset', 'bioluminescence')),
+    ('reactive', 'Reativos', ('screen', 'audio', 'thermometer')),
+    ('themed', 'Temáticos', ('cyberpunk', 'stars', 'matrix', 'fire')),
+)
+EFFECT_SWATCHES = {
+    'static': ('#ad88fc', '#ad88fc', '#ad88fc'),
+    'breathing': ('#503577', '#ae81f3', '#503577'),
+    'flashing': ('#48385f', '#ff9cbb', '#48385f'),
+    'rainbow': ('#f670ad', '#ffcc72', '#5de7c0'),
+    'cycle': ('#63c4ff', '#ae8dff', '#f87cb7'),
+    'chase': ('#2f4764', '#55cefb', '#aaf4f8'),
+    'flicker': ('#dd6eff', '#63bbfa', '#ffcf80'),
+    'aurora': ('#4de0f5', '#8f75ff', '#fb72c9'),
+    'cotton_candy': ('#9cd9ff', '#cfb7ff', '#fbb9df'),
+    'sunset': ('#ffab65', '#fc619e', '#a17aff'),
+    'bioluminescence': ('#2868a5', '#40d1bc', '#8bf6cf'),
+    'screen': ('#ff9d78', '#a491fa', '#76dcf8'),
+    'audio': ('#44e2b8', '#79afea', '#fa82b3'),
+    'thermometer': ('#65b4ff', '#79e5af', '#ff8078'),
+    'cyberpunk': ('#9860f7', '#52bbff', '#fc66d6'),
+    'stars': ('#515d89', '#dce6ff', '#fcce8d'),
+    'matrix': ('#214d48', '#37a777', '#70e9a7'),
+    'fire': ('#f36b6d', '#fb9c57', '#ffda89'),
+}
+
+
+class EffectTile(PillButton):
+    """Opção de efeito com amostra de cor, estado selecionado e foco visível."""
+    def __init__(self, parent, text, command, trigger=False):
+        self.trigger = trigger
+        self.effect = ''
+        self.selected = self.opened = False
+        super().__init__(parent, text, command, height=46 if trigger else 35, radius=10,
+                         font=(FONT, 10 if trigger else 9, 'bold'))
+
+    def redraw(self):
+        self.delete('all')
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 26:
+            return
+        fill = SURFACE_3 if self._hover or self._down else SURFACE_2
+        if self._down:
+            fill = mix(fill, BG, 0.18)
+        if self.selected:
+            fill = mix(fill, ACCENT, 0.16)
+        border = ACCENT if self._focus else mix(LINE, ACCENT, 0.43) if self.selected else LINE
+        self.shape(1, 1, w - 2, h - 2, self.radius, fill=fill, outline=border)
+        y = h / 2
+        colors = EFFECT_SWATCHES.get(self.effect, (MUTED, MUTED, MUTED))
+        if self.trigger:
+            self.shape(9, y - 13, 37, y + 13, 8, fill=mix(fill, colors[1], 0.18))
+            for index, color in enumerate(colors):
+                x = 14 + index * 6
+                self.shape(x, y - 6, x + 5, y + 6, 2, fill=color)
+            self.create_text(47, y, anchor='w', text=self.text, fill=TEXT, font=self.font)
+            offset = -2 if self.opened else 2
+            self.create_line(w - 24, y - offset, w - 19, y + offset, w - 14, y - offset,
+                             fill=TEXT_2, width=1.6, capstyle='round', joinstyle='round')
+        else:
+            for index, color in enumerate(colors):
+                x = 9 + index * 4
+                self.create_line(x, y - 4, x, y + 4, fill=color, width=2, capstyle='round')
+            self.create_text(24, y, anchor='w', text=self.text, fill=TEXT, font=self.font)
+            if self.selected:
+                self.create_line(w - 14, y, w - 11, y + 3, w - 6, y - 3,
+                                 fill=ACCENT_SOFT, width=1.5, capstyle='round', joinstyle='round')
+
+
+class EffectPicker(tk.Frame):
+    """Seletor do app, compartilhado pela janela e pelo painel da bandeja."""
+    def __init__(self, parent, variable, on_layout=None):
+        super().__init__(parent, bg=parent.cget('bg'))
+        self.variable = variable
+        self.on_layout = on_layout
+        self.labels = {key: label for key, label, *_ in (*EFFECTS, *MEMORY_EFFECTS)}
+        self.groups = {key: effects for key, _, effects in EFFECT_GROUPS}
+        self.group = tk.StringVar(self, 'classic')
+        self.ram = self.opened = False
+        self.trigger = EffectTile(self, '', self.toggle, trigger=True)
+        self.trigger.pack(fill='x')
+        self.trigger.bind('<Escape>', self._escape)
+        self.body = tk.Frame(self, bg=self.cget('bg'))
+        self.categories = Segmented(self.body, self.group, [(key, name) for key, name, _ in EFFECT_GROUPS],
+                                    height=32, font_size=8)
+        self.categories.bind('<Escape>', self._escape)
+        self.tiles = tk.Frame(self.body, bg=self.cget('bg'))
+        self.tiles.pack(fill='x')
+        self.tiles.grid_columnconfigure((0, 1), weight=1, uniform='effect')
+        self.buttons = {}
+        self.group.trace_add('write', lambda *_: self._draw_group())
+        trace = variable.trace_add('write', lambda *_: self._update_selection())
+        self.bind('<Destroy>', lambda e: e.widget is self and variable.trace_remove('write', trace))
+        self._update_selection()
+
+    def set_ram(self, enabled):
+        if self.ram != enabled:
+            self.close()
+            self.ram = enabled
+            self._update_selection()
+
+    def _update_selection(self):
+        key = self.variable.get()
+        self.trigger.effect = key
+        self.trigger.set_text(self.labels.get(key, 'Escolher efeito'))
+        for effect, button in self.buttons.items():
+            button.selected = effect == key
+            button.redraw()
+
+    def _draw_group(self):
+        for widget in self.tiles.winfo_children():
+            widget.destroy()
+        self.buttons.clear()
+        group = self.group.get()
+        for index, key in enumerate(self.groups[group]):
+            label = self.labels[key].partition(' · ')[0].partition(' / ')[0]
+            button = EffectTile(self.tiles, label, lambda effect=key: self._choose(effect))
+            button.effect = key
+            button.bind('<Escape>', self._escape)
+            row, column = divmod(index, 2)
+            button.grid(row=row, column=column, sticky='ew', padx=(0, 3) if column == 0 else (3, 0),
+                        pady=(0, 5))
+            self.buttons[key] = button
+        self._update_selection()
+        self._notify_layout()
+
+    def toggle(self):
+        if self.opened:
+            self.close()
+            return
+        self.opened = self.trigger.opened = True
+        selected = self.variable.get()
+        group = next((key for key, effects in self.groups.items() if selected in effects), 'classic')
+        if self.ram:
+            self.categories.pack(fill='x', before=self.tiles, pady=(0, 7))
+        else:
+            group = 'classic'
+            self.categories.pack_forget()
+        self.body.pack(fill='x', pady=(8, 0))
+        self.group.set(group)
+        self.buttons.get(selected, next(iter(self.buttons.values()))).focus_set()
+
+    def close(self):
+        if self.opened:
+            self.opened = self.trigger.opened = False
+            self.body.pack_forget()
+            self.trigger.redraw()
+            self._notify_layout()
+
+    def _escape(self, _event):
+        if self.opened:
+            self.close()
+            self.trigger.focus_set()
+            return 'break'
+
+    def _choose(self, effect):
+        self.close()
+        self.trigger.focus_set()
+        self.variable.set(effect)
+
+    def _notify_layout(self):
+        if self.on_layout is not None:
+            self.on_layout()
 
 
 class ChipGrid(_Canvas):
@@ -534,9 +700,6 @@ def setup_theme(root):
     style.configure('TCheckbutton', background=BG, foreground=TEXT)
     style.map('TCheckbutton', background=[('active', BG)])
     style.configure('TEntry', fieldbackground=SURFACE_2, foreground=TEXT, insertcolor=TEXT)
-    style.configure('TCombobox', fieldbackground=SURFACE_2, foreground=TEXT, padding=6)
-    style.map('TCombobox', fieldbackground=[('readonly', SURFACE_2)],
-              selectbackground=[('readonly', SURFACE_2)], selectforeground=[('readonly', TEXT)])
     style.configure('TSeparator', background=LINE)
     style.configure('Vertical.TScrollbar', background=SURFACE_3, troughcolor=BG, bordercolor=BG,
                     arrowcolor=MUTED, lightcolor=SURFACE_3, darkcolor=SURFACE_3)
@@ -646,11 +809,8 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     tools.pack(fill='x')
     effect_tools = tk.Frame(tools, bg=BG)
     section(effect_tools, 'Efeito')
-    effect_chips = ChipGrid(effect_tools, v.effect, [(key, name) for key, name, *_ in effects])
-    memory_picker = ttk.Combobox(effect_tools, state='readonly', height=12,
-                                 values=[name for _, name, *_ in memory_effects])
-    memory_picker.bind('<<ComboboxSelected>>',
-                       lambda _: v.effect.set(memory_effects[memory_picker.current()][0]))
+    effect_picker = EffectPicker(effect_tools, v.effect)
+    effect_picker.pack(fill='x')
     source_hint = label(effect_tools, textvariable=v.source_status, fg=MUTED, font=(FONT, 9),
                         justify='left', wraplength=420)
     speed_tools = tk.Frame(effect_tools, bg=BG)
@@ -789,17 +949,15 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                 part.pack_forget()
             if mode == 'effect':
                 effect_tools.pack(fill='x')
-                for widget in (effect_chips, memory_picker, source_hint, speed_tools):
+                effect_picker.set_ram(sticks_mode())
+                for widget in (source_hint, speed_tools):
                     widget.pack_forget()
-                if sticks_mode():
-                    memory_picker.set(effect_name)
-                    memory_picker.pack(fill='x')
-                else:
-                    effect_chips.pack(fill='x')
                 if reactive:
                     source_hint.pack(fill='x', pady=(6, 0))
                 elif v.effect.get() != 'static':
                     speed_tools.pack(fill='x')
+            else:
+                effect_picker.close()
             if mode == 'white':
                 white_tools.pack(fill='x')
             elif mode == 'colour' or effect_colour:
