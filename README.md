@@ -19,6 +19,8 @@ Tema escuro e limpo: poucas superfícies, seções separadas por espaço e títu
 
 **Seletor de cores:** abas **Vivas** (cores puras, as mais fiéis no LED), **Aconchego**, **Foco**, **Pantone** (cores do ano de 2017 a 2026, aproximadas em HEX) e **Livre** (campo de matiz × intensidade e código HEX), com as cores **recentes**. Clique duplo usa a cor na hora. No LED o brilho é ajustado à parte, então tons escuros aparecem mais vivos.
 
+As novidades e verificações de cada atualização estão no [histórico de versões](docs/versoes.md).
+
 ## Recursos
 
 - Ligar e desligar sem trocar a cor atual.
