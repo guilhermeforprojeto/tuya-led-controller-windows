@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "cantos-apple": {
+      "source": "guilhermeforprojeto/cantos-apple",
+      "commit": "c0a1e55151349acddb91b6ea475242f7b60f4aa9",
+      "sourceType": "github",
+      "skillPath": "skills/cantos-apple/SKILL.md",
+      "computedHash": "5f5716724d8ba305a0c1811d771fcde538a5c090bea895a082e1860708712e8c"
+    }
+  }
+}

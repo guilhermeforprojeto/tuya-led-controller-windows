@@ -13,3 +13,13 @@ config.json
 *.pem
 *.key
 ControleLED.ico
+
+
+# codex-dev-memory:begin
+/.codex-dev-memory/
+/.headroom/
+/.codex/hooks.json
+# codex-dev-memory:end
+
+# Atalho local do Windows para a skill versionada em .agents
+/.claude/skills/cantos-apple/
