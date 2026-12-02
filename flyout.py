@@ -11,7 +11,7 @@ from tkinter import ttk
 from effects import PER_LED_EFFECTS, REACTIVE_EFFECTS, STILL_EFFECTS, speed_percent
 from interface import (BG, TEXT, MUTED, ACCENT, FONT, DISPLAY, PillButton,
                        ChipGrid, EffectPicker, Segmented, Slider, StickChips, Swatches,
-                       section, warning_banner)
+                       section, warning_banner, Switch)
 from palettes import FAVOURITES
 
 WIDTH = 372
@@ -241,6 +241,10 @@ class TrayFlyout:
         self.speed = tk.IntVar(win, 50)
         Slider(self.speed_controls, self.speed, 0, 100, step=5).pack(fill='x')
 
+        self.ram_usage = tk.BooleanVar(win, False)
+        self.usage_control = Switch(box, self.ram_usage, 'Iluminar conforme uso da RAM')
+        self.ram_usage.trace_add('write', lambda *_: self._send({'ram_usage': self.ram_usage.get()}))
+
         self.percent = section(box, 'Brilho', '')
         self.bright = tk.IntVar(value=100)
         Slider(box, self.bright, 1, 100, step=5).pack(fill='x')
@@ -324,6 +328,10 @@ class TrayFlyout:
             self.stick_control.pack(fill='x', pady=(8, 0), before=self.power_row)
         else:
             self.stick_control.pack_forget()
+        if self.target.get() == 'ram':
+            self.usage_control.pack(fill='x', pady=(8, 0), after=self.power_row)
+        else:
+            self.usage_control.pack_forget()
         self._update_effect_availability()
         if self.view.get() == 'effect':
             self.colour_controls.pack_forget()
@@ -359,6 +367,7 @@ class TrayFlyout:
             self.target_control.set_visible(available)
             target = self.target.get()
             sel = self.ctx.selection(target)
+            self.ram_usage.set(bool(sel.get('ram_usage', False)))
             mode = sel.get('mode')
             if reset_view:
                 self.view.set('effect' if mode == 'effect' else 'colour')

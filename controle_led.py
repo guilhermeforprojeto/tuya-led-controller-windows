@@ -188,7 +188,7 @@ def main():
     last = config.get('last') or {}
     default = {'mode': last.get('mode', 'colour'), 'colour': last.get('colour', '#a020f0'),
                'brightness': last.get('brightness', 50), 'temperature': last.get('temperature', 500),
-               'effect': 'breathing', 'speed': 50, 'white': 0}
+               'effect': 'breathing', 'speed': 50, 'white': 0, 'ram_usage': False}
     selections = {key: dict(default, **(config.get('selections') or {}).get(key, {}))
                   for key in ('all', 'strip', 'board', 'ram')}
     sources = ReactiveInputs()
@@ -201,6 +201,7 @@ def main():
         target=tk.StringVar(value='all'),
         mode=tk.StringVar(), colour=tk.StringVar(), brightness=tk.IntVar(),
         temperature=tk.IntVar(), effect=tk.StringVar(), speed=tk.IntVar(), white=tk.IntVar(),
+        ram_usage=tk.BooleanVar(),
         effect_targets=tk.StringVar(value=','.join(effect_destinations(
             'static', config.get('effect_targets') or ('ram', 'board', 'strip')))),
         pc_sync=tk.BooleanVar(value=config.get('pc_sync', False)),
@@ -214,7 +215,7 @@ def main():
         status=tk.StringVar(value='Escolha a aba, a cor ou o efeito e clique em Aplicar.' if ready
                             else 'Configure as credenciais para começar.'))
     status, power = v.status, v.power
-    SEL_KEYS = ('mode', 'colour', 'brightness', 'temperature', 'effect', 'speed', 'white')
+    SEL_KEYS = ('mode', 'colour', 'brightness', 'temperature', 'effect', 'speed', 'white', 'ram_usage')
 
     def ensure_effect_targets():
         if v.target.get() != 'all' or v.mode.get() != 'effect':
@@ -1132,8 +1133,13 @@ def main():
                     part != 'strip' for part in effect_destinations(selected, v.effect_targets.get()))
                 if selected in REACTIVE_EFFECTS and pc_selected:
                     active.add(selected)
+        if config.get('pc_sync') and root.state() == 'normal' and v.target.get() in ('all', 'ram'):
+            if v.ram_usage.get():
+                active.add('ram_usage')
         sources.set_active(active)
         status_text = sources.status(selected) if selected in REACTIVE_EFFECTS else ''
+        if 'ram_usage' in active and v.target.get() in ('all', 'ram') and v.ram_usage.get():
+            status_text = ' · '.join(filter(None, (status_text, sources.status('ram_usage'))))
         if status_text != v.source_status.get():
             v.source_status.set(status_text)
         root.after(180, update_sources)

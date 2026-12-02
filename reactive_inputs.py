@@ -145,13 +145,41 @@ def temperature_input():
         pythoncom.CoUninitialize()
 
 
+@contextmanager
+def memory_input():
+    """Uso físico global informado pelo Windows, sem dependências extras."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [('length', wintypes.DWORD), ('load', wintypes.DWORD),
+                    *[(name, ctypes.c_ulonglong) for name in
+                      ('total_phys', 'avail_phys', 'total_page', 'avail_page',
+                       'total_virtual', 'avail_virtual', 'avail_extended')]]
+
+    query = ctypes.WinDLL('kernel32', use_last_error=True).GlobalMemoryStatusEx
+    query.argtypes = [ctypes.POINTER(MemoryStatus)]
+    query.restype = wintypes.BOOL
+
+    def read():
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(status)
+        if not query(ctypes.byref(status)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return status.load
+
+    yield read
+
+
 class ReactiveInputs:
     SOURCES = {
+        'ram_usage': (memory_input, 0.5),
         'screen': (screen_input, 0.10),
         'audio': (audio_input, 0.025),
         'thermometer': (temperature_input, 3.0),
     }
     UNAVAILABLE = {
+        'ram_usage': 'A leitura do uso da RAM está indisponível.',
         'screen': 'A captura da tela principal está indisponível.',
         'audio': 'A saída de áudio padrão está indisponível.',
         'thermometer': 'Abra o LibreHardwareMonitor para disponibilizar sensores de CPU/GPU.',
@@ -190,6 +218,8 @@ class ReactiveInputs:
             sample = self._samples.get(effect)
             if sample is None:
                 return 'Aguardando a fonte de dados…'
+            if effect == 'ram_usage':
+                return f'RAM em uso · {sample:.0f}%'
             if effect == 'thermometer':
                 hardware, celsius = sample
                 return f'{hardware} · {celsius:.0f} °C'

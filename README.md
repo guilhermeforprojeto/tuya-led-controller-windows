@@ -176,6 +176,15 @@ Desenvolvido por **Guilherme Santana Santos**. [System Bee Solutions](https://sy
 
 ## Memórias pente por pente
 
+Ative **Iluminar conforme uso da RAM** para limitar as luzes de cada pente à porcentagem
+atual de memória física em uso no Windows. Escolha qualquer cor, branco ou efeito:
+a animação continua nas posições permitidas, da base para o topo. Em 50%, um pente de
+cinco LEDs acende dois LEDs e metade do brilho do terceiro. Pentes desligados continuam
+apagados; placa-mãe e fita conservam seu funcionamento. A opção fica na janela e na
+bandeja, na aba **Memórias**, é salva com a seleção e começa desativada. A leitura é
+atualizada a cada meio segundo; se ficar indisponível, os LEDs limitados ficam apagados.
+
+
 Na aba **Memórias** aparecem os pentes **1, 2, 3, 4** e **Todos**. Escolha um ou mais e
 clique em Aplicar, Ligar ou Desligar: só os pentes marcados mudam, os outros ficam como
 estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga todos os não marcados.

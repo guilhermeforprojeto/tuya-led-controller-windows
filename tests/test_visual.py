@@ -192,6 +192,7 @@ class TkDestinationTests(unittest.TestCase):
             colour=tk.StringVar(self.root, '#a020f0'), brightness=tk.IntVar(self.root, 50),
             temperature=tk.IntVar(self.root, 500), effect=tk.StringVar(self.root, 'audio'),
             speed=tk.IntVar(self.root, 50), white=tk.IntVar(self.root, 0),
+            ram_usage=tk.BooleanVar(self.root, False),
             effect_targets=tk.StringVar(self.root, 'ram,board'), pc_sync=tk.BooleanVar(self.root, True),
             power=tk.StringVar(self.root, 'Fita: ligada'), warning_short=tk.StringVar(self.root, ''),
             source_status=tk.StringVar(self.root, ''), sticks=tk.StringVar(self.root, '1234'),
@@ -227,6 +228,21 @@ class TkDestinationTests(unittest.TestCase):
                         self.assertGreater(board_pos[1], memory_pos[1])
                         found = True
                 self.assertTrue(found, 'A prévia combinada não foi desenhada.')
+                from interface import Switch
+                usage = next(widget for widget in canvases(self.root)
+                             if isinstance(widget, Switch) and widget.variable is v.ram_usage)
+                self.assertFalse(usage.master.winfo_manager())
+                v.target.set('ram')
+                self.root.update_idletasks()
+                self.assertEqual(usage.master.winfo_manager(), 'pack')
+                self.assertTrue(usage.bind('<space>'))
+                v.ram_usage.set(True)
+                self.assertTrue(v.ram_usage.get())
+                v.target.set('board')
+                self.assertFalse(usage.master.winfo_manager())
+                v.ram_usage.set(False)
+                v.target.set('all')
+
 
 
 class RemovalTests(unittest.TestCase):

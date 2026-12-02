@@ -16,7 +16,7 @@ from pathlib import Path
 
 from effects import (REQUIRED_STICKS, memory_effect_available, openrgb_modes, software_board_effect,
                      speed_percent, uses_colour)
-from fx import LEDS_PER_STICK, effect_of, frame, is_animated, led_hex, led_rgb
+from fx import LEDS_PER_STICK, effect_of, frame, is_animated, led_hex, led_rgb, usage_mask
 
 HOST = '127.0.0.1'
 PORT = 6742
@@ -330,8 +330,10 @@ def stick_colours(sticks, ordered, t, led=False, inputs=None, detected=None, led
                          palettes=[palette.get(a) or () for a in members] if palette else None)
         else:
             rows = [[(0, 0, 0)] * size for size in sizes]
+        if sel.get('ram_usage'):
+            rows = usage_mask(rows, (inputs or {}).get('ram_usage'))
         for a, row in zip(members, rows):
-            if led and (effect in REQUIRED_STICKS or effect in ('matrix', 'audio', 'screen')):
+            if led and (sel.get('ram_usage') or effect in REQUIRED_STICKS or effect in ('matrix', 'audio', 'screen')):
                 # A animação usa a base como origem, mas o pente enumera seus LEDs pelo topo.
                 row = reversed(row)
             out[a] = [led_rgb(sel, rgb) for rgb in row] if led else row

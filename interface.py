@@ -1041,6 +1041,12 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     stick_hint = tk.Label(stick_box, bg=BG, fg=MUTED, font=(FONT, 8), anchor='w')
     stick_hint.pack(fill='x', pady=(5, 0))
 
+    usage_box = tk.Frame(controls, bg=BG)
+    Switch(usage_box, v.ram_usage, 'Iluminar conforme uso da RAM').pack(fill='x')
+    label(usage_box, 'Limita os LEDs de cada pente da base ao topo.\nPreserva as cores e o efeito escolhidos.',
+          fg=MUTED, font=(FONT, 8), justify='left').pack(anchor='w', pady=(4, 0))
+    usage_status = label(usage_box, textvariable=v.source_status, fg=MUTED, font=(FONT, 9))
+
     power_row = tk.Frame(controls, bg=BG)
     power_row.pack(fill='x', pady=(10, 0))
     PillButton(power_row, 'Ligar', lambda: set_power(True), height=38).pack(
@@ -1120,7 +1126,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
 
     def current_sel():
         return {k: getattr(v, k).get() for k in
-                ('mode', 'colour', 'brightness', 'temperature', 'effect', 'speed', 'white')}
+                ('mode', 'colour', 'brightness', 'temperature', 'effect', 'speed', 'white', 'ram_usage')}
 
     def sticks_mode():
         return v.target.get() == 'ram' and ram is not None
@@ -1298,6 +1304,14 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
                                        else 'Aguardando a detecção do OpenRGB.'))
         else:
             stick_box.pack_forget()
+        if sticks_mode():
+            usage_box.pack(fill='x', before=power_row, pady=(8, 0))
+            if v.ram_usage.get():
+                usage_status.pack(anchor='w', pady=(4, 0))
+            else:
+                usage_status.pack_forget()
+        else:
+            usage_box.pack_forget()
         # Placa-mãe e memórias (OpenRGB, no PC) mudam ao selecionar; a fita
         # (nuvem Tuya) só quando clica, para não mandar um comando a cada toque.
         target = v.target.get()
@@ -1337,7 +1351,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
             banner.pack_forget()
 
     for variable in (v.target, v.mode, v.colour, v.brightness, v.temperature, v.effect, v.pc_sync,
-                     v.speed, v.sticks, v.stick_count, v.detected_sticks, v.white, v.effect_targets):
+                     v.speed, v.sticks, v.stick_count, v.detected_sticks, v.white, v.effect_targets, v.ram_usage):
         variable.trace_add('write', update)
     v.warning_short.trace_add('write', update_warning)
     update()

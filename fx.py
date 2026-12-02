@@ -331,7 +331,22 @@ def effect_of(sel):
 
 
 def is_animated(sel):
-    return effect_of(sel) in ANIMATED
+    return effect_of(sel) in ANIMATED or bool(sel.get('ram_usage'))
+
+
+def usage_mask(rows, percent):
+    """Limita cada pente ao uso total da RAM, da base ao topo.
+
+    O LED na fronteira recebe brilho proporcional, evitando degraus de 20%
+    nos pentes de cinco LEDs. Sem leitura válida, mantém tudo apagado.
+    """
+    try:
+        value = float(percent)
+    except (TypeError, ValueError):
+        value = 0
+    fraction = max(0, min(100, value)) / 100 if math.isfinite(value) else 0
+    return [[_scale(rgb, max(0, min(1, fraction * len(row) - i)))
+             for i, rgb in enumerate(row)] for row in rows]
 
 
 def frame(sel, t, sticks=1, leds=LEDS_PER_STICK, inputs=None, palettes=None):
@@ -411,4 +426,8 @@ def single(sel, t):
 
 
 def reactive_effects(sticks):
-    return {effect_of(stick['sel']) for stick in sticks if stick['on']} & REACTIVE_EFFECTS
+    active = [stick['sel'] for stick in sticks if stick['on']]
+    sources = {effect_of(sel) for sel in active} & REACTIVE_EFFECTS
+    if any(sel.get('ram_usage') for sel in active):
+        sources.add('ram_usage')
+    return sources
