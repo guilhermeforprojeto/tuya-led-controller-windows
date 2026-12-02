@@ -1,5 +1,7 @@
 # Histórico de versões
 
+O [guia completo](guia-completo.md) apresenta o catálogo dos 37 efeitos, compatibilidade por destino, controles, exemplos de uso e limitações da versão atual.
+
 ## 02/12/2026 — Iluminação conforme uso da RAM
 
 Na aba **Memórias**, a opção **Iluminar conforme uso da RAM** limita a área iluminada de cada pente à porcentagem de memória física usada no Windows. Ela está disponível na janela principal e no painel da bandeja.

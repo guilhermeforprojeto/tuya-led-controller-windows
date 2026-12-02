@@ -19,7 +19,7 @@ Tema escuro e limpo: poucas superfícies, seções separadas por espaço e títu
 
 **Seletor de cores:** abas **Vivas** (cores puras, as mais fiéis no LED), **Aconchego**, **Foco**, **Pantone** (cores do ano de 2017 a 2026, aproximadas em HEX) e **Livre** (campo de matiz × intensidade e código HEX), com as cores **recentes**. Clique duplo usa a cor na hora. No LED o brilho é ajustado à parte, então tons escuros aparecem mais vivos.
 
-As novidades e verificações de cada atualização estão no [histórico de versões](docs/versoes.md).
+Consulte o [guia completo de recursos e efeitos](docs/guia-completo.md) e o [histórico de versões](docs/versoes.md) para ver todos os controles, compatibilidades, testes e limitações.
 
 ## Recursos
 
@@ -96,7 +96,7 @@ Clique em **Salvar e testar conexão**. Depois:
 
 ## LEDs da placa-mãe e das memórias (OpenRGB)
 
-Com a opção **Sincronizar placa-mãe e memórias (OpenRGB)**, cada **Aplicar**, **Ligar** e **Desligar** também vale para a placa-mãe (inclusive headers ARGB) e para as memórias RGB. Pensado para a ASUS TUF GAMING B550M-PLUS com memórias ADATA/XPG DDR4; a comunicação real com o hardware ainda precisa ser validada.
+Com a opção **Sincronizar placa-mãe e memórias (OpenRGB)**, cada **Aplicar**, **Ligar** e **Desligar** também vale para a placa-mãe (inclusive headers ARGB) e para as memórias RGB. Pensado para a ASUS TUF GAMING B550M-PLUS com memórias ADATA/XPG DDR4; a detecção via SDK foi confirmada nesse ambiente. A orientação física dos efeitos e a nova proporção por uso da RAM ainda precisam de conferência visual.
 
 O SDK Aura do Armoury Crate não lista dispositivos nas versões atuais, por isso a integração usa o [OpenRGB](https://openrgb.org/):
 
@@ -188,7 +188,7 @@ atualizada a cada meio segundo; se ficar indisponível, os LEDs limitados ficam 
 
 
 Na aba **Memórias** aparecem os pentes **1, 2, 3, 4** e **Todos**. Escolha um ou mais e
-clique em Aplicar, Ligar ou Desligar: só os pentes marcados mudam, os outros ficam como
+ajuste a seleção ou use Ligar e Desligar: só os pentes marcados mudam, os outros ficam como
 estão. Embaixo de cada pente há **Desligar/Ligar**, e **Apagar outros** apaga todos os não marcados.
 
 - **Calibrar ordem:** acende um pente por vez e pergunta em qual encaixe da placa ele está
