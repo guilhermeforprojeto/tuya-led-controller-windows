@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pc_rgb import PcLighting, scale, white_rgb, hex_to_rgb
+from pc_rgb import PcLighting, describe_devices, scale, white_rgb, hex_to_rgb
 
 
 def mode(id, name, colour_mode, speed=None, colors_max=None):
@@ -153,6 +153,35 @@ class PcRgbTests(unittest.TestCase):
         self.pc.apply('#ffffff', 100, (0,))
         board.set_mode.assert_called_once()
         board.set_color.assert_called_once_with((255, 255, 255), fast=True)
+
+    def test_scan_redetects_and_lists_every_device(self):
+        zone = lambda name, n: SimpleNamespace(name=name, leds=[0] * n)
+        board = device(0, 0, 'ASUS TUF B550M-PLUS')
+        board.zones = [zone('Aura Mainboard', 5), zone('Addressable RGB Header 1', 120)]
+        sticks = [device(i, 1, 'ENE DRAM', address=f'0x7{i}') for i in (1, 2)]
+        for s in sticks:
+            s.zones = [zone('DRAM', 5)]
+        gpu = device(3, 2, 'GPU')
+        fresh = SimpleNamespace(devices=[board, *sticks, gpu], disconnect=Mock())
+        self.factory.side_effect = [self.client, fresh]
+        with patch('pc_rgb.rescan_openrgb') as rescan:
+            found = self.pc.scan()
+        rescan.assert_called_once_with('127.0.0.1', 6742)
+        self.client.disconnect.assert_called_once()
+        self.assertEqual(found[0]['zones'], [('Aura Mainboard', 5), ('Addressable RGB Header 1', 120)])
+        text = describe_devices(found)
+        self.assertIn('Placa-mãe: ASUS TUF B550M-PLUS\n    Aura Mainboard: 5 LEDs', text)
+        self.assertIn('Addressable RGB Header 1: 120 LEDs', text)
+        self.assertIn('Memória: ENE DRAM ×2', text)
+        self.assertIn('Placa de vídeo: GPU · não controlado pelo app', text)
+        self.assertNotIn('Resize zone', text)
+
+    def test_describe_flags_empty_zone_and_nothing_found(self):
+        found = [{'name': 'Placa', 'type': 0, 'zones': [('Aura', 5), ('Addressable RGB Header 2', 0)]}]
+        text = describe_devices(found)
+        self.assertIn('Addressable RGB Header 2: sem LEDs configurados', text)
+        self.assertIn('Resize zone', text)
+        self.assertIn('não encontrou nenhum', describe_devices([]))
 
     def test_restore_does_not_redetect_when_ram_is_available(self):
         self.pc.ram.restore({'0x70': {'sel': {'mode': 'colour', 'colour': '#ff0000'}}})

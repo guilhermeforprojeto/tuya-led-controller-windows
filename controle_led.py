@@ -93,7 +93,7 @@ def main():
     from tkinter import ttk, colorchooser, messagebox
     import pystray
     from windows_integration import SessionListener, startup_enabled, set_startup
-    from pc_rgb import PcLighting, find_openrgb, launch_openrgb
+    from pc_rgb import PcLighting, describe_devices, find_openrgb, launch_openrgb
     startup_launch = '--startup' in sys.argv
     mutex = None
     if os.name == 'nt':
@@ -936,16 +936,35 @@ def main():
         pc_sync = tk.BooleanVar(value=v.pc_sync.get())
         ttk.Checkbutton(box, text='Sincronizar placa-mãe e memórias (OpenRGB)', variable=pc_sync).pack(anchor='w')
         pc_info = tk.StringVar(value='Requer o OpenRGB aberto com o servidor SDK ativo.')
-        def test_pc():
-            pc_info.set('Procurando dispositivos…')
-            win.update_idletasks()
+        found = queue.Queue()
+
+        def verify_pc():
+            # Nova detecção no OpenRGB: encontra o que foi ligado depois de abrir.
+            if verify_button.instate(['disabled']):
+                return
+            verify_button.state(['disabled'])
+            pc_info.set('Procurando dispositivos novos… (até 10 segundos)')
+
+            def run():
+                try:
+                    found.put(describe_devices(state['pc'].scan()))
+                except Exception as exc:
+                    found.put(str(exc))
+            threading.Thread(target=run, daemon=True).start()
+            win.after(200, verify_done)
+
+        def verify_done():
+            if not win.winfo_exists():
+                return
             try:
-                names = state['pc'].devices((0, 1))
-                pc_info.set('Encontrados: ' + ', '.join(names) if names else
-                            'Nenhuma placa-mãe ou memória RGB. Abra o OpenRGB como administrador.')
-            except RuntimeError as exc:
-                pc_info.set(str(exc))
-        ttk.Button(box, text='Testar OpenRGB', command=test_pc).pack(fill='x', pady=(6, 0))
+                text = found.get_nowait()
+            except queue.Empty:
+                win.after(200, verify_done)
+                return
+            pc_info.set(text)
+            verify_button.state(['!disabled'])
+        verify_button = ttk.Button(box, text='Verificar dispositivos', command=verify_pc)
+        verify_button.pack(fill='x', pady=(6, 0))
         ttk.Label(box, textvariable=pc_info, wraplength=320, justify='left').pack(anchor='w', pady=(4, 0))
         ttk.Label(box, text='Inicia após entrar na sua conta, na bandeja.\nDesligamento requer app aberto e internet.\nFechar a janela mantém o app ativo; Sair encerra.',
                   wraplength=320).pack(anchor='w', pady=8)

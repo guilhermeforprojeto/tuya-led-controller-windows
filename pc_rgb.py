@@ -184,6 +184,28 @@ class PcLighting:
         """Lista os nomes dos dispositivos que serão controlados."""
         return self._run(lambda c: [d.name for d in self._targets(c, types)])
 
+    def scan(self, rescan=True):
+        """Pede ao OpenRGB uma nova detecção e lista tudo o que ele encontrou,
+        inclusive tipos que o app não controla, com as zonas e os LEDs de cada um."""
+        with self._lock:
+            if rescan:
+                self._connect()  # abre o OpenRGB se ele estiver fechado
+                # A redetecção zera a lista e pode mudar os índices do SDK.
+                self._disconnect()
+                try:
+                    rescan_openrgb(self.host, self.port)
+                except OSError:
+                    pass
+
+            def read(client):
+                if not rescan and hasattr(client, 'update'):
+                    client.update()
+                return [{'name': d.name, 'type': int(d.type),
+                         'zones': [(z.name, len(getattr(z, 'leds', []) or []))
+                                   for z in getattr(d, 'zones', []) or []]}
+                        for d in client.devices]
+            return self._run(read)
+
     def _apply_device(self, device, mode_names, colour, speed):
         mode = pick_mode(device, mode_names) or pick_mode(device, ['Direct', 'Static'])
         if mode is None:
@@ -295,6 +317,36 @@ class PcLighting:
             return lambda r, g, b: (r, g, b)
         from openrgb.utils import RGBColor
         return RGBColor
+
+
+DEVICE_KINDS = {0: 'Placa-mãe', 1: 'Memória', 2: 'Placa de vídeo', 3: 'Cooler', 4: 'Fita de LED',
+                5: 'Teclado', 6: 'Mouse', 7: 'Mousepad', 8: 'Headset', 9: 'Suporte de headset',
+                10: 'Controle', 11: 'Luz', 12: 'Caixa de som', 13: 'Virtual', 14: 'Armazenamento',
+                15: 'Gabinete', 16: 'Microfone', 17: 'Acessório', 18: 'Teclado numérico'}
+
+
+def describe_devices(found):
+    """Texto curto para a tela a partir do resultado de PcLighting.scan()."""
+    if not found:
+        return 'O OpenRGB não encontrou nenhum dispositivo RGB. Abra o OpenRGB como administrador.'
+    groups = {}  # dispositivos iguais (ex.: 4 pentes) aparecem numa linha só
+    for item in found:
+        key = (item['type'], item['name'], tuple(item['zones']))
+        groups[key] = groups.get(key, 0) + 1
+    lines = []
+    for (kind, name, zones), count in groups.items():
+        line = f'• {DEVICE_KINDS.get(kind, "Outro")}: {name}'
+        if count > 1:
+            line += f' ×{count}'
+        if kind not in TARGET_TYPES:
+            line += ' · não controlado pelo app'
+        if len(zones) > 1:  # uma zona só não acrescenta informação
+            for zone, leds in zones:
+                line += f'\n    {zone}: ' + (f'{leds} LEDs' if leds else 'sem LEDs configurados')
+        lines.append(line)
+    if any(not leds for item in found for _, leds in item['zones']):
+        lines.append('Zona sem LEDs: ajuste o tamanho dela no OpenRGB (Resize zone).')
+    return 'Encontrados:\n' + '\n'.join(lines)
 
 
 def stick_address(device):

@@ -103,7 +103,7 @@ O SDK Aura do Armoury Crate não lista dispositivos nas versões atuais, por iss
 1. No Armoury Crate, desative o controle de iluminação (ou pare o serviço **LightingService**). Os dois programas disputam o mesmo hardware.
 2. Instale o OpenRGB 1.0 ou superior e abra-o **como administrador** na primeira vez (as memórias usam o barramento SMBus e exigem o driver PawnIO que o instalador oferece).
 3. Confira se a placa e as memórias aparecem. Na aba **SDK Server**, clique em **Start Server** (porta 6742). Em **Settings**, ative iniciar com o Windows, minimizado, com o servidor ligado.
-4. No Controle LED, abra **Opções → Configurações**, marque a sincronização e clique em **Testar OpenRGB**.
+4. No Controle LED, abra **Opções → Configurações**, marque a sincronização e clique em **Verificar dispositivos**. O botão pede ao OpenRGB uma nova detecção (útil depois de ligar um cooler, fan ou fita ARGB) e lista o que foi encontrado, com as zonas e a quantidade de LEDs de cada conector.
 
 O brilho é aplicado escurecendo a cor, e o modo Branco vira um tom quente/frio aproximado. Sem credenciais Tuya, o app funciona só com os LEDs do PC. Se a fita ou o OpenRGB falhar, o outro ainda recebe o comando e o rodapé mostra o aviso. A última seleção é lembrada e restaurada no PC ao iniciar com o Windows.
 
@@ -144,6 +144,7 @@ Não publique credenciais, tokens, seu arquivo `config.json` ou prints que mostr
 | Não inicia com o Windows | Caminho do EXE, opção salva e bloqueios nas configurações de inicialização do Windows |
 | LEDs não desligam com o PC | App aberto, opção marcada, internet disponível e registro em `eventos.log` |
 | App já aberto | Procure o ícone na área de ícones ocultos, perto do relógio |
+| Fans/cooler ARGB não mudam de cor | O app só alcança o que está ligado no conector ARGB da placa-mãe. Fans ligados no hub/controladora do gabinete seguem o botão do gabinete; ligue-os no header ARGB (com um divisor 3 pinos 5 V, se preciso) ou ponha o hub em modo sincronizado com a placa. Depois clique em **Verificar dispositivos** |
 
 ## Comandos Tuya utilizados
 
@@ -164,6 +165,10 @@ Os testes automatizados usam simulações para assinatura, comandos, token, inic
 ```powershell
 py -3 -m unittest discover -s tests -v
 ```
+
+## Licença
+
+Distribuído sob a [licença MIT](LICENSE).
 
 ## Links oficiais
 

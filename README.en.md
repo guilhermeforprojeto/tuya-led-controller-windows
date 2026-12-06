@@ -33,3 +33,5 @@ The UI is in Portuguese. No prebuilt binary is included in the source package. T
 Tests use mocks. Native Windows behavior and real application-to-device communication still require hardware validation. This is an independent project, not an official Tuya application.
 
 By Guilherme Santana Santos · [System Bee Solutions](https://systembee.com.br/)
+
+Released under the [MIT License](LICENSE).

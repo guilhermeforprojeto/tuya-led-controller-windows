@@ -2,6 +2,25 @@
 
 O [guia completo](guia-completo.md) apresenta o catálogo dos 37 efeitos, compatibilidade por destino, controles, exemplos de uso e limitações da versão atual.
 
+## 06/12/2026 — Verificar dispositivos e licença MIT
+
+Em **Opções → Configurações**, o botão **Testar OpenRGB** virou **Verificar dispositivos**. Ele pede ao OpenRGB uma nova detecção e mostra tudo o que foi encontrado:
+
+- tipo e nome de cada dispositivo, com pentes iguais agrupados (ex.: `ENE DRAM ×4`);
+- zonas e quantidade de LEDs de cada conector da placa-mãe, inclusive os headers ARGB;
+- aviso quando uma zona está sem LEDs configurados (ajuste em *Resize zone* no OpenRGB);
+- dispositivos que o OpenRGB enxerga, mas que o app não controla (ex.: placa de vídeo).
+
+A verificação roda em segundo plano, sem travar a janela, e leva até cerca de 10 segundos.
+
+O repositório passou a ter a [licença MIT](../LICENSE).
+
+### Verificação realizada
+
+Os **89 testes automatizados passaram**. Uma verificação real no PC listou quatro memórias ENE DRAM e a ASUS TUF GAMING B550M-PLUS com as zonas *Aura Mainboard* (5 LEDs) e *Addressable RGB Header 1* (120 LEDs).
+
+**Observação de hardware:** a placa tem um único header ARGB. Fans ligados na controladora do gabinete não aparecem para o OpenRGB e só respondem ao botão do gabinete.
+
 ## 02/12/2026 — Iluminação conforme uso da RAM
 
 Na aba **Memórias**, a opção **Iluminar conforme uso da RAM** limita a área iluminada de cada pente à porcentagem de memória física usada no Windows. Ela está disponível na janela principal e no painel da bandeja.
