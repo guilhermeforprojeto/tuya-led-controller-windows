@@ -32,6 +32,7 @@ SDK_HEADER = struct.Struct('<4sIII')
 SDK_VERSION = 40
 SDK_RESCAN = 140
 SDK_DETECTION_COMPLETE = 103
+UNMAPPED_STICK = '0x77'  # endereço de fábrica das memórias ENE antes da detecção
 
 
 def hex_to_rgb(hex_colour):
@@ -734,8 +735,9 @@ class RamAnimator:
         def action(client):
             nonlocal scan
             sticks = self.pc._targets(client, (1,))
-            if scan and not sticks:
+            if self._incomplete(sticks, scan, t):
                 scan = False
+                self._last_rescan = t
                 # A redetecção pode mudar os índices do SDK, inclusive o da placa.
                 self.pc._disconnect()
                 try:
@@ -759,6 +761,21 @@ class RamAnimator:
                     self.pc._modes[d.id] = 'direct-sw'
                 d.set_colors([colour_cls(*(round(c) for c in rgb)) for rgb in rgbs], fast=True)
         self.pc._run(action)
+
+    RESCAN_INTERVAL = 60
+    _last_rescan = float('-inf')
+
+    def _incomplete(self, sticks, restoring, t):
+        """Pede redetecção quando o OpenRGB não separou todos os pentes.
+
+        As memórias ENE ligam todas em 0x77 e o OpenRGB muda cada uma para um
+        endereço próprio; se a detecção roda cedo (boot, volta da suspensão),
+        sobra um pente em 0x77 e os outros somem da lista."""
+        addresses = {stick_address(d) for d in sticks}
+        if restoring:
+            return not sticks or UNMAPPED_STICK in addresses or len(addresses) < len(set(self.order))
+        # Em uso: só o sinal inequívoco (0x77), no máximo uma vez por minuto.
+        return UNMAPPED_STICK in addresses and t - self._last_rescan >= self.RESCAN_INTERVAL
 
     def _inventory(self, devices):
         self.led_counts = {stick_address(device): len(device.leds) if hasattr(device, 'leds') else LEDS_PER_STICK

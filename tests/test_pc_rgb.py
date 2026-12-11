@@ -183,6 +183,27 @@ class PcRgbTests(unittest.TestCase):
         self.assertIn('Resize zone', text)
         self.assertIn('não encontrou nenhum', describe_devices([]))
 
+    def test_restore_redetects_when_only_part_of_the_ram_was_found(self):
+        # Detecção cedo demais: só um pente, ainda no endereço de fábrica 0x77.
+        self.client.devices = [self.devs[0], device(1, 1, 'ENE DRAM', address='0x77')]
+        sticks = [device(i, 1, 'ENE DRAM', address=a) for i, a in enumerate(('0x70', '0x71', '0x74', '0x75'))]
+        recovered = SimpleNamespace(devices=sticks, disconnect=Mock())
+        self.factory.side_effect = [self.client, recovered]
+        self.pc.ram.order = ['0x70', '0x71', '0x72', '0x73']
+        self.pc.ram.restore({'0x70': {'sel': {'mode': 'colour', 'colour': '#ff0000'}}})
+        with patch('pc_rgb.rescan_openrgb') as rescan:
+            self.pc.ram._send(0, scan=self.pc.ram._scan_on_restore)
+        rescan.assert_called_once_with('127.0.0.1', 6742)
+        self.assertEqual(self.pc.ram.known, ['0x70', '0x71', '0x74', '0x75'])
+
+    def test_unmapped_stick_during_use_redetects_at_most_once_a_minute(self):
+        self.client.devices = [self.devs[0], device(1, 1, 'ENE DRAM', address='0x77')]
+        with patch('pc_rgb.rescan_openrgb') as rescan:
+            self.pc.ram._send(100)
+            self.pc.ram._send(130)
+            self.pc.ram._send(161)
+        self.assertEqual(rescan.call_count, 2)
+
     def test_restore_does_not_redetect_when_ram_is_available(self):
         self.pc.ram.restore({'0x70': {'sel': {'mode': 'colour', 'colour': '#ff0000'}}})
         with patch('pc_rgb.rescan_openrgb') as rescan:
