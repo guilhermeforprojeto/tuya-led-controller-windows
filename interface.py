@@ -4,12 +4,18 @@ Cantos contínuos (squircle) desenhados no Canvas e raios concêntricos:
 o raio de um elemento interno é o raio do externo menos o espaço entre eles.
 Poucas superfícies: seções separadas por espaço e título, só a prévia é card.
 """
+import ctypes
+import math
 import sys
 import time
 import tkinter as tk
 import webbrowser
-from tkinter import ttk
+from collections import OrderedDict
+from contextlib import contextmanager
+from tkinter import font as tkfont, ttk
 from types import SimpleNamespace
+
+from PIL import Image, ImageDraw, ImageTk
 
 from fx import is_animated as fx_animated, rgb_to_hex, single as fx_single
 from effects import (EFFECTS, FLUID_EFFECTS, MEMORY_EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS,
@@ -74,10 +80,221 @@ def draw_warning(canvas, x, y, size, colour):
                        fill=colour, outline='')
 
 
+def _colorref(hex_colour):
+    r, g, b = (int(hex_colour[i:i+2], 16) for i in (1, 3, 5))
+    return r | g << 8 | b << 16
+
+
+def dark_chrome(win):
+    """Barra de título na cor do fundo do app: a janela vira uma peça só.
+    Windows 11 aceita a cor exata; no 10 fica só o modo escuro."""
+    if sys.platform != 'win32':
+        return
+    try:
+        if win.wm_overrideredirect():
+            return
+        hwnd = int(win.wm_frame(), 16)
+        dwm = ctypes.windll.dwmapi
+    except (tk.TclError, ValueError, AttributeError, OSError):
+        return
+    # 20 = modo escuro (botões claros), 35 = fundo, 36 = texto, 34 = borda.
+    for attribute, value in ((20, 1), (35, _colorref(BG)), (36, _colorref(TEXT_2)),
+                             (34, _colorref(LINE))):
+        value = ctypes.c_int(value)
+        dwm.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), 4)
+
+
+# Suavização: o Tk desenha formas sem antialiasing (bordas em degrau). As formas
+# são desenhadas 4× maiores com o Pillow, reduzidas e postas como imagem.
+SUPERSAMPLE = 4
+_AA_KEYS = {'fill', 'outline', 'width', 'tags', 'state', 'capstyle', 'joinstyle'}
+_AA_CACHE = OrderedDict()
+_AA_LIMIT = 800
+
+
+def _flat(values):
+    out = []
+    for value in values:
+        if isinstance(value, (list, tuple)):
+            out.extend(_flat(value))
+        else:
+            out.append(float(value))
+    return out
+
+
+def _render(kind, points, width, fill, outline, round_caps, round_joins):
+    """Imagem RGBA da forma; pontos já relativos à origem da imagem."""
+    s = SUPERSAMPLE
+    size_w = int(math.ceil(max(points[0::2]) + width / 2 + 1))
+    size_h = int(math.ceil(max(points[1::2]) + width / 2 + 1))
+    big = [p * s for p in points]
+    pairs = list(zip(big[0::2], big[1::2]))
+    stroke = max(1, round(width * s))
+
+    def mask():
+        return Image.new('L', (size_w * s, size_h * s), 0)
+
+    fill_mask = line_mask = None
+    if fill is not None and kind != 'line':
+        fill_mask = mask()
+        draw = ImageDraw.Draw(fill_mask)
+        if kind == 'oval':
+            draw.ellipse(big, fill=255)
+        else:
+            draw.polygon(pairs, fill=255)
+    if outline is not None:
+        line_mask = mask()
+        draw = ImageDraw.Draw(line_mask)
+        half = width * s / 2
+        if kind == 'oval':
+            x0, y0, x1, y1 = big
+            draw.ellipse((x0 - half, y0 - half, x1 + half, y1 + half), outline=255, width=stroke)
+        elif kind == 'polygon':
+            draw.line(pairs + pairs[:2], fill=255, width=stroke, joint='curve')
+        else:
+            draw.line(pairs, fill=255, width=stroke, joint='curve' if round_joins else None)
+            for x, y in (pairs[:1] + pairs[-1:] if round_caps else []):
+                draw.ellipse((x - half, y - half, x + half, y + half), fill=255)
+    base = fill if fill is not None else outline
+    image = Image.new('RGBA', (size_w, size_h), base + (0,))
+    for colour, layer in ((fill, fill_mask), (outline, line_mask)):
+        if layer is not None:
+            image.paste(colour + (255,), (0, 0), layer.reduce(s))
+    return image
+
+
+def _composite(layer, image, x, y):
+    """Sobrepõe `image` em `layer` na posição (x, y), cortando o que sair."""
+    left, top = max(0, -x), max(0, -y)
+    right = min(image.width, layer.width - x)
+    bottom = min(image.height, layer.height - y)
+    if right > left and bottom > top:
+        layer.alpha_composite(image, (x + left, y + top), (left, top, right, bottom))
+
+
 class _Canvas(tk.Canvas):
     def __init__(self, parent, **kwargs):
         kwargs.setdefault('bg', parent.cget('bg'))
         super().__init__(parent, highlightthickness=0, bd=0, **kwargs)
+
+    # ---- formas suavizadas (mesma assinatura do Tk)
+    def create_oval(self, *args, **kwargs):
+        return self._smooth('oval', args, kwargs, '', 'black') or super().create_oval(*args, **kwargs)
+
+    def create_polygon(self, *args, **kwargs):
+        return self._smooth('polygon', args, kwargs, 'black', '') or super().create_polygon(*args, **kwargs)
+
+    def create_line(self, *args, **kwargs):
+        points = _flat(args)
+        # Linhas retas de ponta reta já saem nítidas (e emendam sem costura).
+        straight = len(points) == 4 and (points[0] == points[2] or points[1] == points[3])
+        if straight and kwargs.get('capstyle', 'butt') == 'butt':
+            return super().create_line(*args, **kwargs)
+        return self._smooth('line', args, kwargs, None, 'black') or super().create_line(*args, **kwargs)
+
+    def _colour(self, value):
+        if value in (None, ''):
+            return None
+        if len(value) == 7 and value[0] == '#':  # caminho rápido, sem ir ao Tk
+            return tuple(int(value[i:i+2], 16) for i in (1, 3, 5))
+        return tuple(c >> 8 for c in self.winfo_rgb(value))
+
+    def _smooth(self, kind, args, kwargs, default_fill, default_outline):
+        if not set(kwargs) <= _AA_KEYS:
+            return None
+        points = _flat(args)
+        if len(points) < 4 or len(points) % 2:
+            return None
+        try:
+            width = float(kwargs.get('width', 1))
+            if kind == 'line':
+                fill, outline = None, self._colour(kwargs.get('fill', default_outline))
+            else:
+                fill = self._colour(kwargs.get('fill', default_fill))
+                outline = self._colour(kwargs.get('outline', default_outline))
+        except tk.TclError:
+            return None
+        if fill is None and outline is None:
+            return None
+        pad = (width / 2 if outline is not None else 0) + 1
+        ox = math.floor(min(points[0::2]) - pad)
+        oy = math.floor(min(points[1::2]) - pad)
+        q = SUPERSAMPLE
+        rel = tuple(round((p - (ox if i % 2 == 0 else oy)) * q) / q for i, p in enumerate(points))
+        round_caps = kwargs.get('capstyle') == 'round'
+        round_joins = kwargs.get('joinstyle') == 'round'
+        key = (kind, rel, width, fill, outline, round_caps, round_joins)
+        entry = _AA_CACHE.get(key)
+        if entry is None:
+            entry = _AA_CACHE[key] = [_render(kind, list(rel), width, fill, outline,
+                                              round_caps, round_joins), None]
+            while len(_AA_CACHE) > _AA_LIMIT:
+                _AA_CACHE.popitem(last=False)
+        else:
+            _AA_CACHE.move_to_end(key)
+        layer = self.__dict__.get('_layer')
+        if layer is not None:
+            _composite(layer, entry[0], ox, oy)
+            return self._layer_item
+        if entry[1] is None:
+            entry[1] = ImageTk.PhotoImage(entry[0], master=self._root())
+        photo = entry[1]
+        extra = {k: kwargs[k] for k in ('tags', 'state') if k in kwargs}
+        item = self.create_image(ox, oy, image=photo, anchor='nw', **extra)
+        # A imagem precisa viver enquanto o item existir, mesmo fora do cache.
+        self.__dict__.setdefault('_aa_live', {})[item] = photo
+        return item
+
+    @contextmanager
+    def layer(self, tags):
+        """Junta as formas suavizadas do bloco numa imagem só. Para desenhos
+        animados (a prévia redesenha dezenas de LEDs 30× por segundo): uma
+        imagem por quadro em vez de uma por LED. Textos continuam por cima."""
+        size = (max(1, self.winfo_width()), max(1, self.winfo_height()))
+        self._layer = Image.new('RGBA', size, (0, 0, 0, 0))
+        self._layer_item = self.create_image(0, 0, anchor='nw', tags=tags)
+        try:
+            yield
+        finally:
+            image, self._layer = self._layer, None
+            photo = ImageTk.PhotoImage(image, master=self._root())
+            self.itemconfigure(self._layer_item, image=photo)
+            self.__dict__.setdefault('_aa_live', {})[self._layer_item] = photo
+
+    def gradient_bar(self, x0, x1, y, width, start, end):
+        """Trilho em pílula com degradê horizontal, numa imagem só (sem emendas)."""
+        s, r = SUPERSAMPLE, width / 2
+        ox, oy = math.floor(x0 - r), math.floor(y - r)
+        size = (int(math.ceil(x1 + r)) - ox, int(math.ceil(y + r)) - oy)
+        key = ('gradient', size, x0 - ox, y - oy, width, start, end)
+        photo = _AA_CACHE.get(key)
+        if photo is None:
+            a, b = self._colour(start), self._colour(end)
+            span = max(1, size[0] - 1)
+            row = Image.new('RGB', (size[0], 1))
+            row.putdata([tuple(round(p + (q - p) * i / span) for p, q in zip(a, b))
+                         for i in range(size[0])])
+            image = row.resize(size).convert('RGBA')
+            mask = Image.new('L', (size[0] * s, size[1] * s), 0)
+            cy = (y - oy) * s
+            ImageDraw.Draw(mask).rounded_rectangle(
+                ((x0 - ox - r) * s, cy - r * s, (x1 - ox + r) * s, cy + r * s), radius=r * s, fill=255)
+            image.putalpha(mask.reduce(s))
+            photo = _AA_CACHE[key] = ImageTk.PhotoImage(image, master=self._root())
+        item = self.create_image(ox, oy, image=photo, anchor='nw')
+        self.__dict__.setdefault('_aa_live', {})[item] = photo
+        return item
+
+    def delete(self, *items):
+        live = self.__dict__.get('_aa_live')
+        if live:
+            if 'all' in items:
+                live.clear()
+            else:
+                for tag in items:
+                    for item in self.find_withtag(tag):
+                        live.pop(item, None)
+        return super().delete(*items)
 
     def has_focus(self):
         try:
@@ -764,12 +981,7 @@ class Slider(_Canvas):
         x = 12 + (w - 24) * frac
         if self.gradient:
             a, b = self.gradient
-            pieces = 40
-            for i in range(pieces):
-                xa = 12 + (w - 24) * i / pieces
-                xb = 12 + (w - 24) * (i + 1) / pieces
-                self.create_line(xa, y, xb, y, width=6, fill=mix(a, b, i / (pieces - 1)),
-                                 capstyle='round' if i in (0, pieces - 1) else 'butt')
+            self.gradient_bar(12, w - 12, y, 6, a, b)
         else:
             self.create_line(12, y, w - 12, y, fill=SURFACE_3, width=6, capstyle='round')
             self.create_line(12, y, x, y, fill=ACCENT, width=6, capstyle='round')
@@ -802,6 +1014,11 @@ class Switch(_Canvas):
 
 def setup_theme(root):
     root.configure(bg=BG)
+    # Toda janela do app (principal e diálogos) ganha a barra de título escura.
+    for window_class in ('Tk', 'Toplevel'):
+        root.bind_class(window_class, '<Map>', lambda e: dark_chrome(e.widget), add='+')
+    root.update_idletasks()
+    dark_chrome(root)
     root.minsize(460, 360)
     root.resizable(True, True)
     root.option_add('*Font', (FONT, 10))
@@ -1150,6 +1367,10 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         """Parte animada da prévia: o LED (ou os pentes), no relógio do efeito."""
         t = time.time() if t is None else t
         preview.delete('led')
+        with preview.layer('led'):  # uma imagem por quadro, não uma por LED
+            _draw_led(t)
+
+    def _draw_led(t):
         h = preview.winfo_height()
         sel = current_sel()
         if composite_mode():
@@ -1332,7 +1553,8 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         action.set_text(text)
         live_hint.configure(text=hint)
         if show_action:
-            action.pack(fill='x', pady=(22, 0), before=live_hint)
+            # Ancora no brilho: o aviso pode estar fora da tela (texto vazio).
+            action.pack(fill='x', pady=(22, 0), after=bright_slider)
         else:
             action.pack_forget()
         if hint:
@@ -1369,18 +1591,197 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
     return SimpleNamespace(set_icon=set_icon, tick=tick, redraw=update)
 
 
+class MenuButton(_Canvas):
+    """Item da barra de menu desenhada pelo app (a nativa do Windows é sempre clara)."""
+    def __init__(self, parent, text, menu):
+        self.text, self.menu, self.font = text, menu, (FONT, 9)
+        self._hover = self._open = False
+        width = tkfont.Font(font=self.font).measure(text) + 20
+        super().__init__(parent, width=width, height=26, takefocus=True)
+        self.bind('<Configure>', lambda _: self.redraw())
+        self.bind('<Enter>', lambda _: self._enter())
+        self.bind('<Leave>', lambda _: self._set('_hover', False))
+        for seq in ('<Button-1>', '<Return>', '<space>', '<Down>'):
+            self.bind(seq, lambda _: self.open())
+        self.bind('<FocusIn>', lambda _: self.redraw())
+        self.bind('<FocusOut>', lambda _: self.redraw())
+
+    def _set(self, name, value):
+        setattr(self, name, value)
+        self.redraw()
+
+    def open(self):
+        # Clique no mesmo botão com o menu aberto: só fecha (a perda de foco já fechou).
+        if self._open or time.monotonic() - self.menu.closed_at < 0.25 and self.menu.owner is self:
+            return 'break'
+        self._set('_open', True)
+
+        def closed():
+            if self.winfo_exists():
+                self._set('_open', False)
+        self.menu.post(self, self.winfo_rootx(), self.winfo_rooty() + self.winfo_height() + 4, closed)
+        return 'break'
+
+    def _enter(self):
+        # Com outro menu aberto, passar o mouse troca de menu, como na barra nativa.
+        self._set('_hover', True)
+        if PopupMenu.current is not None and PopupMenu.current is not self.menu:
+            PopupMenu.current.close()
+            self.open()
+
+    def redraw(self):
+        self.delete('all')
+        w, h = self.winfo_width(), self.winfo_height()
+        active = self._hover or self._open
+        if active or self.has_focus():
+            self.shape(0, 0, w - 1, h - 1, FREE_R, fill=SURFACE_2 if active else BG,
+                       outline=ACCENT if self.has_focus() else '')
+        self.create_text(w / 2, h / 2, text=self.text, font=self.font,
+                         fill=TEXT if active else TEXT_2)
+
+
+MENU_R, MENU_PAD = 8, 4                    # Windows 11 arredonda a janela em ~8 px
+MENU_ITEM_R = concentric(MENU_R, MENU_PAD)  # 4
+
+
+class PopupMenu:
+    """Menu suspenso desenhado pelo app. O tk.Menu do Windows mantém moldura e
+    divisória claras, que não aceitam cor; este segue o tema escuro inteiro."""
+    current = None
+
+    def __init__(self, root):
+        self.root, self.entries = root, []
+        self.win = self.owner = None
+        self.closed_at = 0.0
+        self._rows, self._active, self._on_close = [], None, None
+
+    def add_command(self, label, command):
+        self.entries.append((label, command))
+
+    def add_separator(self):
+        self.entries.append(None)
+
+    def post(self, owner, x, y, on_close=None):
+        self.close()
+        PopupMenu.current, self.owner, self._on_close = self, owner, on_close
+        win = self.win = tk.Toplevel(self.root, bg=SURFACE_2)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes('-topmost', True)
+        box = tk.Frame(win, bg=SURFACE_2, padx=MENU_PAD, pady=MENU_PAD)
+        box.pack(fill='both', expand=True)
+        font = tkfont.Font(font=(FONT, 10))
+        width = max([font.measure(e[0]) for e in self.entries if e] + [120]) + 48
+        self._rows = []
+        for entry in self.entries:
+            if entry is None:
+                tk.Frame(box, bg=LINE, height=1).pack(fill='x', padx=8, pady=MENU_PAD)
+                continue
+            row = _Canvas(box, width=width, height=30, bg=SURFACE_2, cursor='hand2')
+            row.pack(fill='x')
+            index = len(self._rows)
+            row.bind('<Enter>', lambda _e, i=index: self._highlight(i))
+            row.bind('<ButtonRelease-1>', lambda _e, i=index: self._choose(i))
+            row.bind('<Configure>', lambda _e, i=index: self._draw(i))
+            self._rows.append((row, entry))
+        win.bind('<Up>', lambda _: self._step(-1))
+        win.bind('<Down>', lambda _: self._step(1))
+        win.bind('<Return>', lambda _: self._active is not None and self._choose(self._active))
+        win.bind('<space>', lambda _: self._active is not None and self._choose(self._active))
+        win.bind('<Escape>', lambda _: self.close(refocus=True))
+        win.bind('<FocusOut>', lambda _: win.after(1, self._focus_left))
+        win.geometry(f'+{x}+{y}')
+        win.deiconify()
+        _round_window(win)
+        win.focus_force()
+
+    def _focus_left(self):
+        if self.win is None:
+            return
+        try:
+            focus = self.win.focus_get()
+        except (KeyError, tk.TclError):
+            focus = None
+        if focus is None or not str(focus).startswith(str(self.win)):
+            self.close()
+
+    def _draw(self, index):
+        row, (label, _command) = self._rows[index]
+        row.delete('all')
+        w, h = row.winfo_width(), row.winfo_height()
+        if index == self._active:
+            row.shape(0, 0, w - 1, h - 1, MENU_ITEM_R, fill=SURFACE_3)
+        row.create_text(12, h / 2, anchor='w', text=label, font=(FONT, 10),
+                        fill=TEXT if index == self._active else TEXT_2)
+
+    def _highlight(self, index):
+        previous, self._active = self._active, index
+        for i in {previous, index} - {None}:
+            self._draw(i)
+
+    def _step(self, amount):
+        count = len(self._rows)
+        start = -1 if self._active is None and amount > 0 else self._active or 0
+        self._highlight((start + amount) % count)
+        return 'break'
+
+    def _choose(self, index):
+        command = self._rows[index][1][1]
+        self.close(refocus=True)
+        self.root.after_idle(command)
+        return 'break'
+
+    def close(self, refocus=False):
+        if self.win is None:
+            return
+        win, self.win, self._active, self._rows = self.win, None, None, []
+        if PopupMenu.current is self:
+            PopupMenu.current = None
+        self.closed_at = time.monotonic()
+        win.destroy()
+        if refocus and self.owner is not None and self.owner.winfo_exists():
+            self.owner.focus_set()
+        if self._on_close:
+            self._on_close()
+
+
+def _round_window(win):
+    """Cantos arredondados e borda fina do Windows 11 (ignorado no 10)."""
+    if sys.platform != 'win32':
+        return
+    try:
+        win.update_idletasks()
+        hwnd = int(win.wm_frame(), 16)
+        dwm = ctypes.windll.dwmapi
+        for attribute, value in ((33, 2), (34, _colorref(LINE))):  # 2 = DWMWCP_ROUND
+            value = ctypes.c_int(value)
+            dwm.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), 4)
+    except (tk.TclError, ValueError, AttributeError, OSError):
+        pass
+
+
+def _dropdown(root):
+    return PopupMenu(root)
+
+
 def build_menu(root, settings, refresh, minimize, quit_app, extras=()):
-    menu = tk.Menu(root)
-    file_menu = tk.Menu(menu, tearoff=False)
+    file_menu = _dropdown(root)
     file_menu.add_command(label='Minimizar para a bandeja', command=minimize)
     file_menu.add_separator()
     file_menu.add_command(label='Sair', command=quit_app)
-    menu.add_cascade(label='Arquivo', menu=file_menu)
-    options = tk.Menu(menu, tearoff=False)
+    options = _dropdown(root)
     options.add_command(label='Configurações…', command=settings)
     for text, command in extras:
         options.add_command(label=text, command=command)
     options.add_separator()
     options.add_command(label='Atualizar estado da fita', command=refresh)
-    menu.add_cascade(label='Opções', menu=options)
-    root.configure(menu=menu)
+    # Barra no mesmo fundo da janela e da barra de título: uma peça só.
+    bar = tk.Frame(root, bg=BG)
+    first = root.pack_slaves()
+    bar.pack(side='top', fill='x', padx=10, pady=(4, 0), **({'before': first[0]} if first else {}))
+    buttons = [MenuButton(bar, 'Arquivo', file_menu), MenuButton(bar, 'Opções', options)]
+    for button in buttons:
+        button.pack(side='left', padx=(0, 2))
+    # F10 abre o menu, como na barra nativa.
+    root.bind('<F10>', lambda _: buttons[0].open())
+    return bar
