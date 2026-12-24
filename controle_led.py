@@ -38,8 +38,9 @@ def main():
                            alerts as conflict_alerts, stoppable)
     from dialogs import AutomationWindow, ConflictsWindow, PhoneWindow, StickOrderWindow
     from flyout import TrayFlyout, tray_icon_class
-    from fx import LEDS_PER_STICK, effect_of, reactive_effects
-    from pc_rgb import stick_colours
+    from fx import effect_of, reactive_effects
+    from live_apply import LiveApply
+    from memory_control import MemoryControl
     from reactive_inputs import ReactiveInputs
     from colour_picker import ColourPicker
     from palettes import remember as remember_colour
@@ -119,9 +120,8 @@ def main():
         launch_openrgb(exe)
 
     from types import SimpleNamespace
-    from effects import (EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS, compatible_destinations,
-                         effect_destinations, memory_effect_available, route_destinations,
-                         speed_percent)
+    from effects import (EFFECTS, REACTIVE_EFFECTS, compatible_destinations, effect_destinations,
+                         route_destinations, speed_percent)
 
     # Seleção salva por aba: cor, branco ou efeito, com brilho e velocidade.
     last = config.get('last') or {}
@@ -137,7 +137,7 @@ def main():
         return Tuya(config, on_profile=lambda p: results.put(('tuya_profile', {'key': key, 'profile': p}, None)))
 
     state = {'api': make_api(), 'present': None, 'pc': PcLighting(launcher=openrgb_launcher, inputs=sources.samples), 'busy': False,
-             'loading': False, 'detecting_ram': False}
+             'loading': False}
     # Memórias: ordem dos pentes e o estado de cada um (cor/efeito ou desligado).
     state['pc'].ram.order = list(config.get('ram_order') or [])
     ready = tuya_ready() or config.get('pc_sync')
@@ -252,12 +252,6 @@ def main():
             return list(parts)
         return list(route_destinations(parts, sel, v.effect_targets.get()))
 
-    def stick_positions():
-        return [int(c) for c in v.sticks.get() if c.isdigit()] or None
-
-    def led_colours():
-        return config.get('ram_led_colours') or {}
-
     def mark_power(parts, on):
         """Lembra quais partes foram desligadas, para não acendê-las ao abrir o app."""
         before = set(config.get('parts_off') or ())
@@ -267,7 +261,7 @@ def main():
             store()
 
     hardware = SimpleNamespace(send_light=lambda commands: state['api'].send_light(commands), pc=state['pc'],
-                               led_colours=led_colours, mark_power=mark_power)
+                               led_colours=lambda: memory.led_colours(), mark_power=mark_power)
 
     def make_job(*args, **kwargs):
         return jobs.make_job(hardware, *args, **kwargs)
@@ -280,32 +274,9 @@ def main():
             log(text)
         status.set(text)
         if 'memórias' in done:
-            save_ram_state()
+            memory.save()
         if any(name != 'fita' for name in done):
             conflicts.check()
-
-    def sync_stick_on():
-        states = state['pc'].ram.position_states()
-        if states:
-            v.stick_on.set(''.join('1' if on else '0' for on in states))
-
-    def update_ram_detection(detected):
-        if not v.pc_sync.get():
-            return
-        shown = min(9, detected)
-        previous = v.stick_count.get()
-        if shown and shown != previous:
-            previous_positions = {int(pos) for pos in v.sticks.get() if pos.isdigit()}
-            available = set(range(1, shown + 1))
-            chosen = previous_positions & available
-            if previous_positions == set(range(1, previous + 1)) or not chosen:
-                chosen = available
-            v.stick_count.set(shown)
-            v.sticks.set(''.join(str(pos) for pos in sorted(chosen)))
-        if v.detected_sticks.get() != detected:
-            v.detected_sticks.set(detected)
-        if detected:
-            sync_stick_on()
 
     def update_presence(present):
         if present and 'ram' not in present and 'ram' not in seen_parts() and not state['present']:
@@ -316,59 +287,6 @@ def main():
             config['seen_parts'] = sorted(seen | present)
             store()
         sync_parts()
-
-    def detect_ram():
-        if v.pc_sync.get() and not state['detecting_ram']:
-            state['detecting_ram'] = True
-
-            def probe():
-                try:
-                    detected = len(state['pc'].ram.addresses(refresh=True, launch=False))
-                    present = state['pc'].present()
-                except RuntimeError:
-                    detected, present = 0, None
-                results.put(('ram_detection', (detected, present), None))
-
-            threading.Thread(target=probe, daemon=True).start()
-        root.after(4000, detect_ram)
-
-    def stick_power(on_for, label):
-        """on_for(posição) → True/False/None (None = não mexe)."""
-        count = v.stick_count.get()
-        plan = {p: on_for(p) for p in range(1, count + 1)}
-        plan = {p: on for p, on in plan.items() if on is not None}
-        sel = jobs.ram_selection(selections['ram'], led_colours())
-
-        def job():
-            for on in (True, False):
-                chosen = [p for p, value in plan.items() if value is on]
-                if chosen:
-                    state['pc'].ram_power(on, chosen, fallback=sel)
-            return [jobs.NAMES['ram']], []
-
-        def done(result):
-            report(result)
-            status.set(label)
-        submit(job, done)
-
-    def toggle_stick(position):
-        current = v.stick_on.get()[position - 1:position] != '0'
-        stick_power(lambda p: (not current) if p == position else None,
-                    f"Pente {position} {'desligado' if current else 'ligado'}.")
-
-    def only_selected():
-        chosen = set(stick_positions() or [])
-        stick_power(lambda p: None if p in chosen else False,
-                    'Pentes não marcados apagados.')
-
-    def save_ram_state():
-        """Guarda o estado de cada pente para restaurar ao abrir o app."""
-        sync_stick_on()
-        config['selections'] = selections
-        config['effect_targets'] = list(effect_destinations('static', v.effect_targets.get()))
-        config['ram_sticks'] = state['pc'].ram.snapshot()
-        config['ram_selected'] = v.sticks.get()
-        store()
 
     def show_error(error):
         if not state.get('error_open'):
@@ -385,11 +303,6 @@ def main():
             log('Inicialização: ' + error)
         else:
             report(value)
-
-    def ram_detected(value, _):
-        state['detecting_ram'] = False
-        update_ram_detection(value[0])
-        update_presence(value[1])
 
     def profile_read(value, _):
         if value['key'] == profile_key(config):
@@ -408,10 +321,9 @@ def main():
 
     # O que as outras threads (e a bandeja) pedem à janela, pelo nome.
     requests = {
-        'startup_done': startup_done, 'ram_detection': ram_detected, 'tuya_profile': profile_read,
+        'startup_done': startup_done, 'tuya_profile': profile_read,
         'fix': lambda *_: conflicts.open(), 'flyout': lambda *_: state['flyout'].toggle(),
         'phone': lambda entry, _: phone.control.deliver(entry), 'phone_window': lambda *_: open_phone(),
-        'live': lambda value, error: live_done(value, error),
         'call': lambda call, _: call[0](*call[1:])}
 
     def post(callback, value, error):
@@ -451,7 +363,7 @@ def main():
             report(result)
         # Ligar no PC restaura a seleção salva de cada parte (e de cada pente).
         if target == 'ram' and positions is None:
-            positions = stick_positions()
+            positions = memory.positions()
         submit(make_job(parts, lambda part: selections[part], value, positions), done)
 
     def remember():
@@ -480,70 +392,22 @@ def main():
             if 'strip' in parts:
                 power.set('Fita: ligada')
             report(result)
-        positions = stick_positions() if target == 'ram' else None
+        positions = memory.positions() if target == 'ram' else None
         submit(make_job(parts, lambda part: sel, positions=positions), done)
 
-    # ---- Aplicação ao vivo: placa-mãe e memórias (OpenRGB, no próprio PC) mudam
-    # ao selecionar; a fita (nuvem Tuya) continua esperando o Aplicar.
-    live = {'pending': None, 'timer': None, 'event': threading.Event()}
+    def live_applied():
+        if v.target.get() == 'all':
+            paint_icon(selections['all'])
+        memory.save()
 
-    def live_worker():
-        while True:
-            live['event'].wait()
-            live['event'].clear()
-            job = live['pending']
-            live['pending'] = None
-            if job is None:
-                continue
-            try:
-                results.put(('live', job(), None))
-            except Exception as exc:
-                results.put(('live', None, str(exc)))
-
-    threading.Thread(target=live_worker, daemon=True).start()
-
-    def schedule_live(*_):
-        if state['loading'] or not config.get('pc_sync'):
-            return
-        if live['timer']:
-            root.after_cancel(live['timer'])
-        target = v.target.get()
-        positions = stick_positions() if target == 'ram' else None
-        live['timer'] = root.after(90, live_apply, target, positions)  # junta arrastes rápidos
-
-    def live_apply(target, positions):
-        live['timer'] = None
-        sel = dict(selections[target])
-        parts = [p for p in route_parts(active_parts(target), sel, target) if p != 'strip']
-        if not parts:
-            if target == 'all':
-                remember()
-            return
-        if target == 'all':
-            for part in parts:
-                selections[part] = dict(sel)
-        # Mesmo trabalho do Aplicar: a falha de uma parte não impede as outras.
-        job = make_job(parts, lambda part: sel, positions=positions)  # só o mais recente importa
-        job.accepted()
-        live['pending'] = job
-        live['event'].set()
-
-    def live_done(result, error):
-        if error:
-            status.set('LEDs do PC: ' + error)
-            return
-        done, errors = result
-        notes = errors + [name for name in done if 'sem suporte' in name]
-        if notes:
-            status.set('Aviso: ' + ' '.join(notes))
-        if live['timer'] is None and live['pending'] is None:
-            if v.target.get() == 'all':
-                paint_icon(selections['all'])
-            save_ram_state()
-
+    live = LiveApply(SimpleNamespace(
+        root=root, enabled=lambda: not state['loading'] and config.get('pc_sync'), target=v.target.get,
+        positions=lambda: memory.positions(), selections=selections, make_job=make_job, remember=remember,
+        route=lambda target, sel: route_parts(active_parts(target), sel, target), post=post, status=status.set,
+        applied=live_applied))
     for key in SEL_KEYS:
-        getattr(v, key).trace_add('write', schedule_live)
-    v.effect_targets.trace_add('write', schedule_live)
+        getattr(v, key).trace_add('write', live.schedule)
+    v.effect_targets.trace_add('write', live.schedule)
 
     def quick_apply(changes, target='all', positions=None):
         """Aplica ao destino escolhido na bandeja, preservando a ordem dos comandos."""
@@ -761,76 +625,22 @@ def main():
             settings()
     v.pc_sync.trace_add('write', pc_sync_changed)
 
-    def ram_preview(t, sel, positions):
-        """Prévia dos pentes: os escolhidos com a seleção da tela, os outros como estão."""
-        count = v.stick_count.get()
-        ram = state['pc'].ram
-        saved = ram.snapshot()
-        order = ram.known or list(dict.fromkeys(ram.order + sorted(saved)))
-        names = order[:count] + [f'preview-{i}' for i in range(len(order), count)]
-        sticks = {}
-        current = jobs.ram_selection(sel, led_colours())
-        unassigned = jobs.ram_selection(selections['ram'], led_colours())
-        for name in names:
-            sticks[name] = saved.get(name) or {'sel': unassigned, 'on': True, 'group': -1}
-        for p in positions:
-            if 0 < p <= count:
-                sticks[names[p - 1]] = {'sel': current, 'on': True, 'group': -2}
-        colours = stick_colours(sticks, names, t, inputs=sources.samples(),
-                               detected=v.detected_sticks.get(), led_counts=ram.led_counts)
-        return [colours.get(n, [(0, 0, 0)] * LEDS_PER_STICK) for n in names]
-
     def board_preview(t, sel):
         return state['pc'].board.preview(sel, t)
 
-    def edit_leds():
-        selection = selections['ram']
-        effect = effect_of(selection)
-        if effect not in PER_LED_EFFECTS:
-            return
-        ram = state['pc'].ram
-        addresses = list(ram.known)
-        counts = ram.led_counts
-        positions = stick_positions() or ()
-        if (not memory_effect_available(effect, v.detected_sticks.get(), len(set(positions))) or
-                len(addresses) != 4 or any(not counts.get(a) for a in addresses)):
-            status.set('O editor exige 4 pentes detectados e selecionados.')
-            return
-        editor = state.get('led_editor')
-        if editor is not None and editor.window.winfo_exists():
-            editor.window.lift()
-            return
-
-        def save(colours):
-            config['ram_led_colours'] = {**(config.get('ram_led_colours') or {}), **colours}
-            remember()
-            quick_apply({'mode': 'effect', 'effect': effect}, 'ram', [1, 2, 3, 4])
-
-        state['led_editor'] = LedPaletteWindow(
-            root, [(address, counts[address]) for address in addresses], config.get('ram_led_colours') or {},
-            selection.get('colour', '#a020f0'), lambda parent, colour, callback: open_picker(colour, callback, parent), save)
-
-    def open_stick_order():
-        show()
-        StickOrderWindow(root, state['pc'], on_order_saved, fallback=dict(selections['ram']))
-
-    def on_order_saved(order):
-        config['ram_order'] = list(order)
-        config['ram_count'] = len(order)
-        v.stick_count.set(len(order))
-        state['pc'].ram.order = list(order)
-        state['pc'].ram.order_known(list(order))
-        sync_stick_on()
-        save_ram_state()
-        status.set('Ordem dos pentes salva.')
+    memory = MemoryControl(SimpleNamespace(
+        root=root, pc=state['pc'], v=v, config=config, store=store, selections=selections, samples=sources.samples,
+        show=lambda: show(), submit=submit, report=report, presence=update_presence, post=post, remember=remember,
+        quick=quick_apply, pick_colour=lambda parent, colour, callback: open_picker(colour, callback, parent),
+        order_window=StickOrderWindow, led_window=LedPaletteWindow))
 
     sync_parts()
     panel = build_panel(frame, v, pick, apply, set_power, EFFECTS,
                         lambda: results.put(('fix', None, None)),
-                        SimpleNamespace(preview=ram_preview, board_preview=board_preview,
-                                        open_order=open_stick_order, toggle=toggle_stick,
-                                        only_selected=only_selected, strip_ready=tuya_ready,
-                                        edit_leds=edit_leds))
+                        SimpleNamespace(preview=memory.preview, board_preview=board_preview,
+                                        open_order=memory.open_order, toggle=memory.toggle,
+                                        only_selected=memory.only_selected, strip_ready=tuya_ready,
+                                        edit_leds=memory.edit_leds))
     set_header_icon = panel.set_icon
 
     def show():
@@ -925,7 +735,7 @@ def main():
 
     def flyout_edit_leds():
         flyout_show('ram')
-        edit_leds()
+        memory.edit_leds()
 
     def flyout_power(on, target, positions):
         if state['busy']:
@@ -969,16 +779,12 @@ def main():
     root.after(2500, flyout.prepare)
     root.after(500, animation_tick)
     root.after(500, update_sources)
-    root.after(300, detect_ram)
+    root.after(300, memory.detect)
     phone.control.sync()
     root.after(1000, phone_tick)
     if config.get('pc_sync') and config.get('ram_sticks'):
         # Efeitos das memórias são animados pelo app: retoma o estado salvo de cada pente.
-        def restore_sticks():
-            ram = state['pc'].ram
-            ram.restore(config['ram_sticks'])
-            sync_stick_on()
-        root.after(2000, restore_sticks)
+        root.after(2000, memory.restore)
     off = config.get('parts_off') or ()
     if part_ready('board') and 'board' not in off and effect_of(selections['board']) != 'static':
         # Efeitos por software não permanecem na placa quando o app é fechado; os que o
