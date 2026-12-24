@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from shapes import squircle_points
 
-from interface import (BG, SURFACE, SURFACE_2, SURFACE_3, TEXT, TEXT_2, MUTED, ACCENT,
+from interface import (BG, SURFACE_2, TEXT, TEXT_2, MUTED, ACCENT,
                        ACCENT_HOVER, ACCENT_TEXT, FONT, DISPLAY, CARD_R, _Canvas, PillButton,
                        Segmented, mix)
 from palettes import GROUPS, name_for
@@ -196,7 +196,7 @@ class ColourPicker:
         self.tab.trace_add('write', lambda *_: self._show_tab())
 
         # Recentes
-        self.recent = [c for c in recent if parse_hex(c)][:8]
+        self.recent = [colour for colour in map(parse_hex, recent) if colour][:8]
         if self.recent:
             tk.Label(box, text='Recentes', bg=BG, fg=TEXT_2, font=(FONT, 9, 'bold')).pack(
                 anchor='w', pady=(16, 6))
@@ -228,7 +228,7 @@ class ColourPicker:
         for key, _, colours in GROUPS:
             if current in [c.lower() for _, c in colours]:
                 return key
-        return 'vivas' if not name_for(current) else 'livre'
+        return 'livre'
 
     def _show_tab(self):
         for page in self.pages.values():
@@ -268,6 +268,8 @@ class ColourPicker:
     def confirm(self, hex_colour=None):
         if hex_colour:
             self.set(hex_colour)
+        else:
+            self._typed()  # o botão não tira o foco do campo HEX
         value = self.colour.get()
         self.win.destroy()
         self.on_pick(value)
