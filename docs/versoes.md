@@ -9,6 +9,10 @@ O [guia completo](guia-completo.md) apresenta o catálogo dos 37 efeitos, compat
 - **Hardware do PC:** partes que o PC não tem ficam fora das abas e dos comandos. A falha de um dispositivo não impede mais os outros de mudar.
 - **Aba Outros (opcional, desativada por padrão):** placa de vídeo, teclado, mouse, cooler e demais dispositivos do OpenRGB.
 - **OpenRGB:** procurado nas pastas de programas do Windows e no PATH, com **Localizar OpenRGB…** para outros locais. Modos com nomes de outras marcas (Custom, Rainbow Wave, Color Cycle) também são reconhecidos.
+- **Desligado continua desligado:** o app lembra que a placa-mãe ou os outros dispositivos foram desligados e não os acende ao abrir. Desligar usa o modo Off quando o dispositivo não aceita cor.
+- **Falhas passageiras:** um dispositivo com erro deixa de travar a animação dos demais, e uma instabilidade da Tuya não impede mais o app de reconhecer o controlador na tentativa seguinte.
+- **Perseguição:** em um dispositivo só, a luz percorre os LEDs dele em vez de piscar o conjunto.
+- **Segurança:** Pillow atualizado para a versão 13, e o OpenRGB nunca é aberto a partir da pasta atual.
 
 **Validação:** testes automatizados e uma execução do app com um PC simulado (placa-mãe, placa de vídeo, teclado e controlador Tuya sem `_v2` na Europa). Na fita real, só a leitura de estado e de comandos foi conferida. Outras regiões, outros controladores e dispositivos da aba Outros ainda precisam de teste em hardware real.
 

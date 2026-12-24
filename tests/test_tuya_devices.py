@@ -101,6 +101,14 @@ class TranslateTests(unittest.TestCase):
         self.assertEqual(colour['v'], 500)
         self.assertLess(colour['s'], 300)
 
+    def test_brightness_without_white_mode_also_approximates_white(self):
+        profile = light_profile(functions(
+            switch_led=('Boolean', {}), work_mode=('Enum', {'range': ['colour', 'scene']}),
+            bright_value_v2=('Integer', {'min': 10, 'max': 1000}), colour_data_v2=('Json', {})))
+        out = values(translate(WHITE, profile))
+        self.assertEqual(out['work_mode'], 'colour')
+        self.assertIn('colour_data_v2', out)
+
     def test_effects_need_the_v2_scene(self):
         with self.assertRaisesRegex(RuntimeError, 'efeitos'):
             translate(SCENE, light_profile(V1))
@@ -153,11 +161,19 @@ class LightTests(unittest.TestCase):
 
     def test_failure_to_learn_uses_the_current_commands_without_insisting(self):
         api = Tuya(self.CONFIG)
-        with patch.object(api, 'request', side_effect=[RuntimeError('sem permissão'), True, True]) as request:
+        with patch.object(api, 'request', side_effect=[RuntimeError('Tuya 1106: permission deny'), True, True]) as request:
             api.send_light(COLOUR)
             api.send_light(COLOUR)
         self.assertEqual(request.call_args.args[2], {'commands': COLOUR})
         self.assertEqual(request.call_count, 3)
+
+    def test_passing_failure_asks_again_on_the_next_command(self):
+        for error in ('Erro HTTP 502. x', 'Erro HTTP 429. x', 'Tuya 1010: token invalid'):
+            api = Tuya(self.CONFIG)
+            with patch.object(api, 'request', side_effect=[RuntimeError(error), True, V1, True]) as request:
+                api.send_light(COLOUR)
+                api.send_light(COLOUR)
+            self.assertIn('colour_data', values(request.call_args.args[2]['commands']))
 
     def test_offline_does_not_send_untranslated_commands(self):
         api = Tuya(self.CONFIG)

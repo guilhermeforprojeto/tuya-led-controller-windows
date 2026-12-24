@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from effects import compatible_destinations
-from pc_rgb import OTHER, PcLighting, describe_devices, find_openrgb, part_missing
+from pc_rgb import OTHER, PcLighting, board_colours, describe_devices, find_openrgb, part_missing
 from test_pc_rgb import device, mode
 
 RED = {'mode': 'colour', 'colour': '#ff0000', 'brightness': 100}
@@ -104,11 +105,68 @@ class OtherDeviceTests(unittest.TestCase):
 
     def test_unexpected_device_error_is_isolated_but_connection_errors_reconnect(self):
         self.gpu.set_color.side_effect = ValueError('LED inválido')
-        self.assertEqual(self.pc.apply_selection(RED, (OTHER,)), 1)
-        self.keyboard.set_color.assert_called_once()
-        self.gpu.set_color.side_effect = [ConnectionResetError(), None]
-        self.assertEqual(self.pc.apply_selection(RED, (OTHER,)), 2)
+        with self.assertRaisesRegex(RuntimeError, 'GPU: LED inválido'):  # não é "sem suporte"
+            self.pc.apply_selection(RED, (OTHER,))
+        self.keyboard.set_color.assert_called_with((255, 0, 0), fast=True)
+        self.assertEqual(self.pc.skipped, [])
+        for error in (ConnectionResetError(), ValueError('lista desatualizada')):
+            self.gpu.set_color.side_effect = [error, None]
+            self.pc._client.disconnect.reset_mock()
+            self.assertEqual(self.pc.apply_selection(RED, (OTHER,)), 2)
+            self.pc._client.disconnect.assert_called_once()
+
+    def test_off_never_turns_a_device_on(self):
+        self.gpu.modes = [mode(0, 'Off', 'NONE'), mode(1, 'On', 'NONE'), mode(2, 'Rainbow', 'NONE')]
+        self.assertEqual(self.pc.off((OTHER,)), 2)
+        self.assertEqual(self.gpu.set_mode.call_args.args[0].name, 'Off')
+        self.pc.apply_selection(RED, (OTHER,))
+        self.assertEqual(self.pc.skipped, ['GPU'])  # "On" não recebe a cor escolhida
+        self.gpu.set_mode.assert_called_once()
+
+    def test_broken_device_does_not_stop_the_animation_of_the_others(self):
+        self.pc.apply_selection(AURORA, (OTHER,))
+        self.gpu.set_colors.side_effect = ValueError('defeito')
+        self.pc.other._send(0)
+        self.pc._client.disconnect.assert_called_once()  # tenta reconectar uma vez
+        for t in (1, 2, 3):
+            self.pc.other._send(t)
+        self.assertGreaterEqual(self.keyboard.set_colors.call_count, 4)
         self.pc._client.disconnect.assert_called_once()
+        self.assertEqual(self.gpu.set_colors.call_count, 2)  # em pausa
+        self.gpu.set_colors.side_effect = None
+        self.pc.other._send(100)
+        self.assertEqual(self.gpu.set_colors.call_count, 3)
+
+    def test_skipped_belongs_to_the_thread_that_sent_the_command(self):
+        self.pc.skipped = ['GPU']
+        seen = []
+        thread = threading.Thread(target=lambda: seen.append(list(self.pc.skipped)))
+        thread.start()
+        thread.join()
+        self.assertEqual((seen, self.pc.skipped), ([[]], ['GPU']))
+
+    def test_failed_launch_can_be_retried_at_once(self):
+        launcher = Mock(side_effect=OSError)
+        pc = PcLighting(client_factory=Mock(side_effect=ConnectionRefusedError), launcher=launcher, wait=0)
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                pc.devices()
+        self.assertEqual(launcher.call_count, 2)
+        launcher.side_effect = None
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                pc.devices()
+        self.assertEqual(launcher.call_count, 3)  # abriu: respeita o intervalo
+
+    def test_chase_runs_along_a_single_device(self):
+        chase = {'mode': 'effect', 'effect': 'chase', 'colour': '#00ff00', 'brightness': 100}
+        peaks = []
+        for t in range(0, 40):
+            row = board_colours(chase, t / 10, 20)
+            if max(c[1] for c in row) > 200:
+                peaks.append(max(range(20), key=lambda i: row[i][1]))
+                self.assertLess(min(c[1] for c in row), 60)
+        self.assertGreater(len(set(peaks)), 5)
 
     def test_four_stick_effects_never_go_to_other(self):
         self.assertNotIn('other', compatible_destinations('brick_breaker'))
@@ -116,6 +174,7 @@ class OtherDeviceTests(unittest.TestCase):
 
     def test_description_follows_the_option(self):
         found = [{'name': 'GPU', 'type': 2, 'zones': [('a', 1)]}]
+        self.assertIn('como administrador', describe_devices(found))  # sem memórias na lista
         self.assertIn('não controlado', describe_devices(found))
         self.assertNotIn('não controlado', describe_devices(found, other=True))
 
@@ -130,25 +189,39 @@ class PresenceTests(unittest.TestCase):
         self.assertFalse(part_missing('ram', {'ram'}, seen=()))
         # Já existiu neste PC: a falha de detecção precisa aparecer, não sumir.
         self.assertFalse(part_missing('board', {'ram'}, seen=('board',)))
+        # Teclado e mouse são removíveis: ausentes, não são falha.
+        self.assertTrue(part_missing('other', {'board'}, seen=('board', 'other')))
         # Sem resposta do OpenRGB, ou ainda detectando: nada é descartado.
         self.assertFalse(part_missing('board', None, seen=()))
         self.assertFalse(part_missing('board', set(), seen=()))
 
 
 class FindOpenRgbTests(unittest.TestCase):
+    def test_never_runs_a_file_from_the_current_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'OpenRGB.exe').touch()
+            before = os.getcwd()
+            os.chdir(folder)
+            try:
+                with patch('pc_rgb.OPENRGB_DIRS', []):
+                    for path in ('', '.', os.pathsep):
+                        with patch.dict(os.environ, {'PATH': path}, clear=True):
+                            self.assertIsNone(find_openrgb())
+            finally:
+                os.chdir(before)
+
     def test_program_files_from_windows_and_path(self):
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / 'OpenRGB' / 'OpenRGB.exe'
             exe.parent.mkdir()
             exe.touch()
-            with patch('pc_rgb.OPENRGB_DIRS', []), patch('pc_rgb.shutil.which', return_value=None):
+            with patch('pc_rgb.OPENRGB_DIRS', []):
                 with patch.dict(os.environ, {'ProgramFiles': folder}):
                     self.assertEqual(find_openrgb(), str(exe))
                 with patch.dict(os.environ, {}, clear=True):
                     self.assertIsNone(find_openrgb())
                     self.assertEqual(find_openrgb(str(exe)), str(exe))
-            with patch('pc_rgb.OPENRGB_DIRS', []), patch.dict(os.environ, {}, clear=True), \
-                    patch('pc_rgb.shutil.which', return_value=str(exe)):
+            with patch('pc_rgb.OPENRGB_DIRS', []), patch.dict(os.environ, {'PATH': str(exe.parent)}, clear=True):
                 self.assertEqual(find_openrgb(), str(exe))
 
 

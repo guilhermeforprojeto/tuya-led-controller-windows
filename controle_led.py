@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sys
 import queue
 import threading
@@ -36,6 +37,10 @@ def make_headers(client, secret, method, path, body, token='', timestamp=None):
     if token:
         headers['access_token'] = token
     return headers
+
+
+# Recusas que não mudam sozinhas: permissão, API não autorizada, serviço vencido.
+PERMANENT = re.compile(r'Tuya (1106|1108|28841\d+):|Erro HTTP 4(?!29)\d\d')
 
 
 class Offline(RuntimeError):
@@ -104,7 +109,9 @@ class Tuya:
         except Offline:
             self.learn_after = 0  # pergunta de novo assim que a internet voltar
             raise
-        except RuntimeError:
+        except RuntimeError as exc:
+            if not PERMANENT.search(str(exc)):
+                self.learn_after = 0  # instabilidade: pergunta de novo no próximo comando
             return
         if self.profile is not None and self.on_profile:
             self.on_profile(self.profile)
@@ -126,10 +133,10 @@ def command(code, value):
 
 def main():
     import tkinter as tk
-    from tkinter import ttk, colorchooser, filedialog, messagebox
+    from tkinter import ttk, filedialog, messagebox
     import pystray
     from windows_integration import SessionListener, startup_enabled, set_startup
-    from pc_rgb import OTHER, PcLighting, describe_devices, find_openrgb, launch_openrgb, part_missing
+    from pc_rgb import NO_RAM, OTHER, PcLighting, describe_devices, find_openrgb, launch_openrgb, part_missing
     startup_launch = '--startup' in sys.argv
     mutex = None
     if os.name == 'nt':
@@ -278,8 +285,8 @@ def main():
     def sync_parts():
         shown = ','.join(p for p in ('board', 'ram', 'other') if part_ready(p) and part_exists(p))
         if shown != v.parts.get():
-            v.parts.set(shown)
             loading, state['loading'] = state['loading'], True  # detectar não envia nada aos LEDs
+            v.parts.set(shown)
             ensure_effect_targets()
             state['loading'] = loading
 
@@ -297,12 +304,12 @@ def main():
         v.effect_targets.set(','.join(ready or allowed[:1]))
 
     def load_selection(*_):
-        state['loading'] = True
+        loading, state['loading'] = state['loading'], True
         sel = selections[v.target.get()]
         for key in SEL_KEYS:  # seleções antigas (rotinas, perfis) podem não ter 'white'
             value = sel.get(key, default[key])
             getattr(v, key).set(speed_percent(value) if key == 'speed' else value)
-        state['loading'] = False
+        state['loading'] = loading
         ensure_effect_targets()
 
     def store_selection(*_):
@@ -374,9 +381,21 @@ def main():
             return dict(sel, led_colours=config.get('ram_led_colours') or {})
         return dict(sel)
 
+    def mark_power(parts, on):
+        """Lembra quais partes foram desligadas, para não acendê-las ao abrir o app."""
+        before = set(config.get('parts_off') or ())
+        after = before - set(parts) if on else before | set(parts)
+        if after != before:
+            config['parts_off'] = sorted(after)
+            try:
+                save_config(config)
+            except OSError:
+                pass
+
     def make_job(parts, sel_for, power_on=None, positions=None):
         """Monta o trabalho do worker. sel_for(part) devolve a seleção da parte.
         Os dados são copiados aqui, na thread da interface."""
+        mark_power([part for part in parts if part in PC_TYPES], power_on is not False)
         steps = []
         if 'strip' in parts:
             cmds = ([command('switch_led', power_on)] if power_on is not None
@@ -452,6 +471,8 @@ def main():
             sync_stick_on()
 
     def update_presence(present):
+        if present and 'ram' not in present and 'ram' not in seen_parts() and not state['present']:
+            status.set(NO_RAM)
         state['present'] = present
         seen = set(seen_parts())
         if present and not present <= seen:
@@ -1119,11 +1140,11 @@ def main():
         chosen = set(v.effect_targets.get().split(',')) - {'other'} | ({'other'} if on else set())
         state['loading'] = True  # marcar a opção não troca a cor de nada
         v.effect_targets.set(','.join(effect_destinations('static', chosen)))
-        state['loading'] = False
         if not on:
             state['pc'].other.clear()
         sync_parts()
         ensure_effect_targets()
+        state['loading'] = False
 
     def pc_sync_changed(*_):
         config['pc_sync'] = v.pc_sync.get()
@@ -1354,11 +1375,12 @@ def main():
             ram.restore(config['ram_sticks'])
             sync_stick_on()
         root.after(2000, restore_sticks)
-    if config.get('pc_sync') and effect_of(selections['board']) != 'static':
+    off = config.get('parts_off') or ()
+    if part_ready('board') and 'board' not in off and effect_of(selections['board']) != 'static':
         # Efeitos por software não permanecem na placa quando o app é fechado; os que o
         # hardware executa sozinho são ignorados pelo animador.
         root.after(2200, lambda: state['pc'].board.restore(dict(selections['board'])))
-    if part_ready('other') and effect_of(selections['other']) != 'static':
+    if part_ready('other') and 'other' not in off and effect_of(selections['other']) != 'static':
         root.after(2200, lambda: state['pc'].other.restore(dict(selections['other'])))
     if not ready:
         root.after(200, settings)

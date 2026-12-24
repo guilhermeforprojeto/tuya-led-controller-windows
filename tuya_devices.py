@@ -112,7 +112,8 @@ def translate(commands, profile):
     if not profile['switch']:
         raise RuntimeError('Este dispositivo Tuya não é um controlador de luz compatível.')
     given = {c['code']: c['value'] for c in commands}
-    if ('bright_value_v2' in given and not profile['bright'] and profile['colour']):
+    no_white = not profile['bright'] or bool(profile['modes'] and 'white' not in profile['modes'])
+    if 'bright_value_v2' in given and no_white and profile['colour']:
         commands = [c for c in commands if c['code'] not in ('work_mode', 'bright_value_v2', 'temp_value_v2')]
         commands += [_command('work_mode', 'colour'), _command('colour_data_v2', _white_as_colour(given))]
     out = []
