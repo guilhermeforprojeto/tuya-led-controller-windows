@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from controle_led import Tuya, colour_value, command
+from tuya_client import Tuya, colour_value, command
 from tuya_devices import REGIONS, endpoint, light_profile, profile_key, read_status, translate
 
 
@@ -56,7 +56,7 @@ class RegionTests(unittest.TestCase):
 
     def test_request_goes_to_the_configured_region(self):
         api = Tuya({'client_id': 'a', 'secret': 'b', 'device_id': 'c', 'region': 'eu'})
-        with patch('controle_led.urllib.request.urlopen', side_effect=TimeoutError) as urlopen:
+        with patch('tuya_client.urllib.request.urlopen', side_effect=TimeoutError) as urlopen:
             with self.assertRaises(RuntimeError):
                 api.raw('GET', '/x')
         self.assertEqual(urlopen.call_args.args[0].full_url, 'https://openapi.tuyaeu.com/x')
@@ -177,7 +177,7 @@ class LightTests(unittest.TestCase):
 
     def test_offline_does_not_send_untranslated_commands(self):
         api = Tuya(self.CONFIG)
-        with patch('controle_led.urllib.request.urlopen', side_effect=TimeoutError) as urlopen:
+        with patch('tuya_client.urllib.request.urlopen', side_effect=TimeoutError) as urlopen:
             with self.assertRaisesRegex(RuntimeError, 'internet'):
                 api.send_light(COLOUR)
         urlopen.assert_called_once()

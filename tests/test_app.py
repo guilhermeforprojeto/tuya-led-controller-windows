@@ -1,6 +1,5 @@
 """O app inteiro, do clique ao comando enviado, com tudo que é externo simulado."""
 import json
-import os
 import threading
 import time
 import unittest

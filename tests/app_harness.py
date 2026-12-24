@@ -27,6 +27,7 @@ import interface
 import pc_rgb
 import phone
 import reactive_inputs
+import tuya_client
 import windows_integration
 import winproc
 from test_pc_rgb import device
@@ -269,8 +270,8 @@ def run(scenario, config=None, devices=None, argv=(), prepare=None):
             (sys, 'argv', ['controle_led.py', *argv]),
             (tk, 'Tk', Root),
             (time, 'sleep', lambda seconds: sleep(min(seconds, 0.02))),
-            (controle_led.Tuya, 'raw', lambda tuya, *args: app.raw(tuya, *args)),
-            (controle_led.urllib.request, 'urlopen', _forbidden('internet')),
+            (tuya_client.Tuya, 'raw', lambda tuya, *args: app.raw(tuya, *args)),
+            (tuya_client.urllib.request, 'urlopen', _forbidden('internet')),
             (pc_rgb, 'PcLighting', lambda **k: lighting(client_factory=app.client, inputs=k.get('inputs'))),
             (pc_rgb, 'rescan_openrgb', lambda *_: None),
             (pc_rgb, 'find_openrgb', lambda *_: None),
