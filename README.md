@@ -178,11 +178,26 @@ A compatibilidade depende do mapeamento de comandos do produto. Não há promess
 
 ## Validação
 
-Os testes automatizados usam simulações para assinatura, comandos, token, inicialização e eventos de encerramento. Não acessam a conta Tuya nem uma fita real. O controle pelo painel Tuya foi testado durante o desenvolvimento; o executável, os eventos nativos e a comunicação real do aplicativo ainda precisam de validação no Windows.
+Os testes automatizados abrem o aplicativo inteiro, fora da tela, com a Tuya, o OpenRGB, os avisos e as permissões do Windows simulados. Eles não acessam a conta Tuya, a internet nem LEDs reais, e podem rodar com o Controle LED aberto. A comunicação com hardware diferente do usado no desenvolvimento ainda precisa de validação.
 
 ```powershell
 py -3 -m unittest discover -s tests -v
 ```
+
+### Organização do código
+
+| Arquivo | Papel |
+|---|---|
+| `controle_led.py` | Entrada do aplicativo: cria a janela, a bandeja e liga as partes |
+| `tuya_client.py`, `tuya_devices.py` | Tuya Cloud: assinatura, envio, regiões e tradução para cada controlador |
+| `pc_rgb.py` | Placa-mãe, memórias e outros dispositivos pelo OpenRGB |
+| `jobs.py`, `live_apply.py`, `memory_control.py` | Envio das seleções, aplicação ao vivo e pentes de memória |
+| `phone.py`, `phone_page.py`, `phone_bridge.py` | Controle pelo celular |
+| `automation.py`, `automation_control.py` | Rotinas por horário e perfis por jogo ou app |
+| `conflicts.py`, `conflict_control.py` | Outros programas que disputam os LEDs |
+| `interface.py`, `flyout.py`, `dialogs.py`, `settings_window.py`, `colour_picker.py` | Telas |
+| `effects.py`, `fx.py`, `reactive_inputs.py` | Catálogo, cálculo dos efeitos e entradas reativas |
+| `config_store.py` | Leitura e gravação da configuração |
 
 ## Licença
 

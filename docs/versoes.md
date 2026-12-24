@@ -2,6 +2,15 @@
 
 O [guia completo](guia-completo.md) apresenta o catálogo dos 37 efeitos, compatibilidade por destino, controles, exemplos de uso e limitações da versão atual.
 
+## 24/12/2026 — Configuração protegida e código dividido
+
+- **Configuração danificada:** se o arquivo não puder ser lido, o app guarda uma cópia em `config-danificada.json` antes de criar outro. Antes, as chaves eram perdidas.
+- **Arquivo em uso:** quando um antivírus ou backup está lendo a configuração, o app espera um instante e tenta de novo, em vez de perder a mudança.
+- **Janela Configuração:** fechá-la logo após uma mudança não deixa mais um temporizador solto, que podia acionar outra tela.
+- **Código:** `controle_led.py` foi dividido em módulos por assunto. Os comandos e as telas não mudaram.
+
+**Validação:** os testes automatizados agora abrem o app inteiro com LEDs, Tuya e Windows simulados.
+
 ## 24/12/2026 — Controle pelo celular
 
 - **Opções → Controlar pelo celular…** mostra um QR Code. O celular, no mesmo Wi-Fi, abre a tela no navegador, sem instalar nada.

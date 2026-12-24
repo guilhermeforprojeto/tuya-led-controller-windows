@@ -32,7 +32,7 @@ The UI is in Portuguese. No prebuilt binary is included in the source package. T
 - No Bluetooth, offline LAN control or Google Home API.
 - API access is subject to Tuya's quotas, expiry and commercial terms.
 
-Tests use mocks. Native Windows behavior and real application-to-device communication still require hardware validation. This is an independent project, not an official Tuya application.
+Tests open the whole app off screen with Tuya, OpenRGB and Windows prompts mocked, so they never reach real LEDs or the network. Native Windows behavior and real application-to-device communication still require hardware validation. This is an independent project, not an official Tuya application.
 
 By Guilherme Santana Santos · [System Bee Solutions](https://systembee.com.br/)
 
