@@ -21,6 +21,13 @@ class ConfigStoreTests(unittest.TestCase):
         config_store.save(self.path, {'nome': 'memórias'})
         self.assertEqual(config_store.load(self.path, Mock()), {'nome': 'memórias'})
 
+    def test_a_second_damaged_file_does_not_replace_the_first_copy(self):
+        for text in ('{"secret": "chave"', '{'):
+            self.path.write_text(text, encoding='utf-8')
+            self.assertEqual(config_store.load(self.path, Mock()), {})
+        copies = sorted(f.read_text(encoding='utf-8') for f in self.path.parent.glob('config-danificada*'))
+        self.assertEqual(copies, ['{', '{"secret": "chave"'])
+
     def test_waits_for_a_program_reading_the_file(self):
         # No Windows, um antivírus ou backup com o arquivo aberto impede a troca.
         config_store.save(self.path, {'versao': 1})

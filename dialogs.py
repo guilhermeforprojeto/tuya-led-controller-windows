@@ -12,7 +12,7 @@ from phone import addresses, describe, qr_image
 from PIL import ImageTk
 from interface import (BG, SURFACE, SURFACE_2, SURFACE_3, TEXT, TEXT_2, MUTED, ACCENT, ACCENT_HOVER, ACCENT_SOFT,
                        ACCENT_TEXT, WARN, WARN_BG, FONT, CHIP_R, RoundBox, PillButton,
-                       Switch, ChipGrid, _Canvas, mix)
+                       Switch, ChipGrid, _Canvas, later, mix)
 
 OK = '#5fd39a'
 DANGER = '#ff7a7a'
@@ -160,14 +160,12 @@ class PhoneWindow:
         self.qr.configure(image=self.image)
 
     def _refresh(self):
-        if not self.win.winfo_exists():
-            return
         self._show()
         server = self.control.server
         ago = time.time() - server.last_seen if server and server.last_seen else None
         self.seen.set('' if server is None else 'Aguardando o celular escanear.' if ago is None
                       else 'Celular conectado.' if ago < 15 else 'Nenhum celular com a tela aberta agora.')
-        self.win.after(1000, self._refresh)
+        later(self.win, 1000, self._refresh)
 
 
 class StickOrderWindow:
@@ -195,7 +193,7 @@ class StickOrderWindow:
         self.body = tk.Frame(box, bg=BG)
         self.body.pack(fill='both', expand=True)
         self.found, self.order, self.answers, self.step = [], [], {}, 0
-        self.win.after(50, self._load)
+        later(self.win, 50, self._load)
 
     # ---- utilidades
     def _clear(self):
@@ -229,7 +227,7 @@ class StickOrderWindow:
 
         def wait():
             if thread.is_alive():
-                self.win.after(100, wait)
+                later(self.win, 100, wait)
             elif 'error' in result:
                 self.msg.set(result['error'])
                 self._footer()

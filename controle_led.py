@@ -332,16 +332,21 @@ def main():
                 if kind == 'quit':
                     quit_app()
                     return
-                if kind in requests:
-                    requests[kind](value, error)
-                else:
-                    job_done(kind, value, error)
+                try:
+                    if kind in requests:
+                        requests[kind](value, error)
+                    else:
+                        job_done(kind, value, error)
+                except Exception as exc:  # um retorno com defeito não pode parar a fila
+                    log(f'Falha interna: {type(exc).__name__}: {exc}')
         except queue.Empty:
             pass
-        while tray_actions and not state['busy']:
-            tray_actions.popleft()()
-        phone.control.flush()
-        root.after(100, poll)
+        try:
+            while tray_actions and not state['busy']:
+                tray_actions.popleft()()
+            phone.control.flush()
+        finally:
+            root.after(100, poll)
 
     def nothing_to_control():
         status.set('Nada para controlar nesta aba. Configure a Tuya ou ative a placa-mãe e memórias.')

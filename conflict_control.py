@@ -21,7 +21,7 @@ class ConflictControl:
             try:
                 self.app.post(callback, work(), None)
             except Exception as exc:
-                self.app.post(callback, None, str(exc))
+                self.app.post(callback, None, str(exc) or type(exc).__name__)
         threading.Thread(target=run, daemon=True).start()
 
     # ---- verificação

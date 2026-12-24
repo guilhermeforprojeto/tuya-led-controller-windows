@@ -59,7 +59,7 @@ class MemoryControl:
             def probe():
                 try:
                     found = len(self.ram.addresses(refresh=True, launch=False)), self.app.pc.present()
-                except RuntimeError:
+                except Exception:  # qualquer falha: tenta de novo na próxima volta
                     found = 0, None
                 self.app.post(self._detected, found, None)
 

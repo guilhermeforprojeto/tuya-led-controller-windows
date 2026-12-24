@@ -4,7 +4,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from interface import scrolling_text
+from interface import later, scrolling_text
 from tuya_devices import REGIONS, region_of
 
 KEYS = [('client_id', 'Access ID / Client ID'), ('secret', 'Access Secret'), ('device_id', 'Device ID')]
@@ -90,23 +90,22 @@ class SettingsWindow:
             return
         self.verify_button.state(['disabled'])
         self.pc_info.set('Procurando dispositivos novos… (até 10 segundos)')
-        include_other = self.other_sync.get()
+        # Só o necessário vai para a thread: as variáveis do Tk pertencem à da janela.
+        include_other, found, scan, describe = self.other_sync.get(), self.found, self.app.scan, self.app.describe
 
         def run():
             try:
-                self.found.put(self.app.describe(self.app.scan(), include_other))
+                found.put(describe(scan(), include_other))
             except Exception as exc:
-                self.found.put(str(exc))
+                found.put(str(exc))
         threading.Thread(target=run, daemon=True).start()
-        self.win.after(200, self._verified)
+        later(self.win, 200, self._verified)
 
     def _verified(self):
-        if not self.win.winfo_exists():
-            return
         try:
             text = self.found.get_nowait()
         except queue.Empty:
-            self.win.after(200, self._verified)
+            later(self.win, 200, self._verified)
             return
         self.pc_info.set(text)
         self.verify_button.state(['!disabled'])

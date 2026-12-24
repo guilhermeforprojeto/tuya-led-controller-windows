@@ -1100,6 +1100,24 @@ def warning_banner(parent, variable, on_click, wraplength=300):
     return banner
 
 
+def later(widget, ms, func):
+    """after() que é cancelado junto com o widget, em vez de disparar depois que ele fechou."""
+    timers = widget.__dict__.get('_timers')
+    if timers is None:
+        timers = widget._timers = set()
+
+        def close(event):
+            while event.widget is widget and timers:
+                widget.after_cancel(timers.pop())
+        widget.bind('<Destroy>', close, add='+')
+
+    def run():
+        timers.discard(timer)
+        func()
+    timer = widget.after(ms, run)
+    timers.add(timer)
+
+
 def scrolling_text(parent, variable, max_lines=4):
     """Texto que cresce até max_lines e depois rola, para não empurrar os botões da janela."""
     frame = tk.Frame(parent, bg=BG)

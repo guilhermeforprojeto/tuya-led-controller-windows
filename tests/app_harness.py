@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import tkinter as tk
 import traceback
@@ -70,6 +71,9 @@ class App:
         self.startup = False
         self.root = self.v = self.panel = self.flyout = self.phone = self.listener = self.tray = None
         self.menu = {}
+        self.quits = False           # o próprio cenário encerra o app
+        self.finished = False
+        self.escapes = []            # tentativas de usar um recurso real
 
     # ---- leitura
     @property
@@ -124,6 +128,13 @@ class App:
         self.sent.append(payload)
         return True
 
+    openrgb = None
+
+    def lighting(self, original, given):
+        self.launcher = given.get('launcher')
+        self.launched = []
+        return original(client_factory=self.client, inputs=given.get('inputs'))
+
     def client(self, *_):
         if self.pc_error:
             raise self.pc_error
@@ -146,6 +157,7 @@ class _Sources:
     """Entradas reativas sem capturar tela, áudio ou sensores."""
     def __init__(self):
         self.active = set()
+        KEPT.append(self)
 
     def set_active(self, effects):
         self.active = set(effects)
@@ -157,8 +169,9 @@ class _Sources:
         return f'fonte {effect}' if effect else ''
 
 
-def _forbidden(name):
+def _forbidden(app, name):
     def refuse(*_, **__):
+        app.escapes.append(name)  # o app trata exceções; a lista reprova o teste no fim
         raise AssertionError(f'O teste tentou usar o recurso real: {name}')
     return refuse
 
@@ -206,7 +219,7 @@ def run(scenario, config=None, devices=None, argv=(), prepare=None):
                     waiting = next(steps)
                     return super().after(1, self.drive, steps, waiting, time.time())
                 except StopIteration:
-                    pass
+                    app.finished = True
                 except BaseException as exc:
                     failure.append(exc)
                 try:
@@ -268,14 +281,15 @@ def run(scenario, config=None, devices=None, argv=(), prepare=None):
         replaced = [
             (os.environ, 'APPDATA', folder),
             (sys, 'argv', ['controle_led.py', *argv]),
+            (threading, 'excepthook', lambda e: app.errors.append(f'{e.thread.name}: {e.exc_value!r}')),
             (tk, 'Tk', Root),
             (time, 'sleep', lambda seconds: sleep(min(seconds, 0.02))),
             (tuya_client.Tuya, 'raw', lambda tuya, *args: app.raw(tuya, *args)),
-            (tuya_client.urllib.request, 'urlopen', _forbidden('internet')),
-            (pc_rgb, 'PcLighting', lambda **k: lighting(client_factory=app.client, inputs=k.get('inputs'))),
+            (tuya_client.urllib.request, 'urlopen', _forbidden(app, 'internet')),
+            (pc_rgb, 'PcLighting', lambda **k: app.lighting(lighting, k)),
             (pc_rgb, 'rescan_openrgb', lambda *_: None),
-            (pc_rgb, 'find_openrgb', lambda *_: None),
-            (pc_rgb, 'launch_openrgb', _forbidden('OpenRGB')),
+            (pc_rgb, 'find_openrgb', lambda *_: app.openrgb),
+            (pc_rgb, 'launch_openrgb', lambda exe: app.launched.append(exe)),
             (reactive_inputs, 'ReactiveInputs', _Sources),
             (windows_integration, 'SessionListener', Listener),
             (windows_integration, 'startup_enabled', lambda: app.startup),
@@ -309,6 +323,12 @@ def run(scenario, config=None, devices=None, argv=(), prepare=None):
             raise failure[0]
         if app.errors:
             raise AssertionError('Erro na janela:\n' + '\n'.join(app.errors))
+        if 'Falha interna' in app.log:
+            raise AssertionError(app.log)
+        if app.escapes:
+            raise AssertionError(f'O teste tentou usar recursos reais: {app.escapes}')
+        if not (app.finished or app.quits):
+            raise AssertionError('O app fechou antes do fim do cenário.')
         return app
 
 

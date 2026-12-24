@@ -4,7 +4,7 @@ import threading
 import time
 import unittest
 
-from app_harness import TUYA, AppTest, desktop, run
+from app_harness import TUYA, AppTest, desktop, run, walk
 
 PC = {**TUYA, 'pc_sync': True, 'seen_parts': ['board', 'ram'], 'ram_order': ['0x70', '0x71', '0x72', '0x73']}
 
@@ -258,6 +258,7 @@ class TrayTests(AppTest):
             app.flyout.hide()
             app.menu['Rotinas e perfis por jogo/app…']()
             yield lambda: app.window('Rotinas e perfis')
+            app.quits = True
             app.tray.items['Sair'](None)
             yield lambda: app.tray.stopped
         run(scenario, TUYA)
@@ -326,6 +327,45 @@ class ConfigTests(AppTest):
         run(scenario, TUYA)
 
 
+class SourceTests(AppTest):
+    def test_reactive_source_runs_only_while_needed(self):
+        def scenario(app):
+            yield lambda: app.v.detected_sticks.get() == 4
+            app.v.target.set('ram')
+            app.v.effect.set('audio')
+            app.v.mode.set('effect')
+            yield lambda: app.v.source_status.get() == 'fonte audio'
+            app.v.mode.set('colour')
+            app.v.ram_usage.set(True)
+            yield lambda: app.v.source_status.get() == 'fonte ram_usage'
+            app.v.ram_usage.set(False)
+            yield lambda: app.v.source_status.get() == ''
+        run(scenario, PC)
+
+    def test_opens_openrgb_where_the_user_said(self):
+        def scenario(app):
+            yield 0.1
+            with self.assertRaisesRegex(OSError, 'não encontrado'):
+                app.launcher()
+            app.openrgb = r'D:\OpenRGB.exe'
+            app.launcher()
+            self.assertEqual(app.launched, [r'D:\OpenRGB.exe'])
+        run(scenario, PC)
+
+
+class QueueTests(AppTest):
+    def test_a_broken_answer_does_not_stop_the_app(self):
+        def scenario(app):
+            yield lambda: app.v.detected_sticks.get() == 4
+            app.phone.deliver = lambda entry: entry['falta']
+            app.phone.app.post({})
+            yield lambda: 'Falha interna' in app.log
+            app.path.with_name('eventos.log').unlink()
+            app.apply()
+            yield app.said('Aplicado: fita')
+        run(scenario, PC)
+
+
 class StartupTests(AppTest):
     def test_windows_startup_turns_everything_on(self):
         calls = []
@@ -372,7 +412,8 @@ class StartupTests(AppTest):
         import win32api
         import winerror
         import controle_led
-        with patch('win32event.CreateMutex'), patch.object(win32api, 'GetLastError',
+        with patch('config_store.load', side_effect=AssertionError('leu a configuração real')), \
+                patch('win32event.CreateMutex'), patch.object(win32api, 'GetLastError',
                                                            return_value=winerror.ERROR_ALREADY_EXISTS), \
                 patch('tkinter.messagebox.showinfo') as shown, patch('tkinter.Tk') as root:
             controle_led.main()
@@ -518,7 +559,18 @@ class MemoryTests(AppTest):
             app.v.sticks.set('1234')
             app.tools.edit_leds()
             yield lambda: self.editor(app)
-            self.editor(app).destroy()
+            window = self.editor(app)
+            app.button('1', window)()
+            picker = app.window('Escolher cor') or next(w for w in window.winfo_children()
+                                                        if w.winfo_class() == 'Toplevel')
+            entry = next(w for w in walk(picker) if w.winfo_class() == 'Entry')
+            entry.delete(0, 'end')
+            entry.insert(0, '#010203')
+            app.button('Usar esta cor', picker)()
+            app.button('Salvar e aplicar', window)()
+            yield app.said('Aplicado: memórias')
+            self.assertEqual(app.config['ram_led_colours']['0x70'][0], '#010203')
+            self.assertEqual(app.config['recent_colours'][0], '#010203')
         run(scenario, PC)
 
     @staticmethod

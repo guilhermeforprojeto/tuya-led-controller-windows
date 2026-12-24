@@ -10,13 +10,15 @@ class LiveApply:
     def __init__(self, app):
         self.app = app
         self.pending, self.timer, self.event = None, None, threading.Event()
+        self._lock = threading.Lock()
         threading.Thread(target=self._worker, daemon=True).start()
 
     def _worker(self):
         while True:
             self.event.wait()
             self.event.clear()
-            job, self.pending = self.pending, None
+            with self._lock:  # sem a trava, o pedido mais novo poderia sumir na troca
+                job, self.pending = self.pending, None
             if job is None:
                 continue
             try:
@@ -47,7 +49,8 @@ class LiveApply:
         # Mesmo trabalho do Aplicar: a falha de uma parte não impede as outras.
         job = self.app.make_job(parts, lambda part: sel, positions=positions)
         job.accepted()
-        self.pending = job  # só o mais recente importa
+        with self._lock:
+            self.pending = job  # só o mais recente importa
         self.event.set()
 
     def _done(self, result, error):

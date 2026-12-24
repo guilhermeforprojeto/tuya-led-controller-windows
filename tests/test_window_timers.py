@@ -23,6 +23,16 @@ class TimerTests(unittest.TestCase):
     def timers(self):
         return self.root.tk.splitlist(self.root.tk.call('after', 'info'))
 
+    def test_later_runs_once_and_dies_with_the_window(self):
+        window, calls = tk.Toplevel(self.root), []
+        interface.later(window, 1, lambda: calls.append(1))
+        self.root.after(30, window.quit)
+        self.root.mainloop()
+        self.assertEqual(calls, [1])
+        interface.later(window, 1000, lambda: calls.append(2))
+        window.destroy()
+        self.assertEqual(self.timers(), ())
+
     def test_scrolling_text_closed_before_drawing(self):
         text = tk.StringVar(self.root, 'um')
         frame = interface.scrolling_text(self.root, text)

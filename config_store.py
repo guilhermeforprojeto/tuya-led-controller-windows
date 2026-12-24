@@ -21,8 +21,11 @@ def load(path, log):
     except ValueError as exc:
         problem = type(exc).__name__
     try:
-        path.replace(path.with_name(DAMAGED))
-        log(f'Configuração ilegível ({problem}); cópia guardada em {DAMAGED}.')
+        copy = path.with_name(DAMAGED)
+        if copy.exists():  # a primeira cópia pode ser a que tem as chaves
+            copy = path.with_name(time.strftime('config-danificada-%Y%m%d-%H%M%S.json'))
+        path.replace(copy)
+        log(f'Configuração ilegível ({problem}); cópia guardada em {copy.name}.')
     except OSError as exc:
         log(f'Configuração ilegível ({problem}); não foi possível guardar a cópia: {exc}')
     return {}
