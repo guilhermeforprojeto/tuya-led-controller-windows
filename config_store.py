@@ -1,7 +1,9 @@
 """Leitura e gravação da configuração do app."""
 import json
+import time
 
 DAMAGED = 'config-danificada.json'
+TRIES, PAUSE = 6, 0.02  # espera curta: a gravação acontece na thread da janela
 
 
 def load(path, log):
@@ -29,4 +31,11 @@ def load(path, log):
 def save(path, data):
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(data, indent=2), encoding='utf-8')
-    temp.replace(path)
+    for attempt in range(1, TRIES + 1):
+        try:
+            temp.replace(path)
+            return
+        except PermissionError:  # antivírus ou backup lendo o arquivo por um instante
+            if attempt == TRIES:
+                raise
+            time.sleep(PAUSE)
