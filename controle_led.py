@@ -342,6 +342,7 @@ def main():
             settings()
             return
         state['busy'] = True
+        getattr(func, 'accepted', lambda: None)()
         status.set('Enviando comando…')
         tasks.put((func, callback))
 
@@ -395,7 +396,6 @@ def main():
     def make_job(parts, sel_for, power_on=None, positions=None):
         """Monta o trabalho do worker. sel_for(part) devolve a seleção da parte.
         Os dados são copiados aqui, na thread da interface."""
-        mark_power([part for part in parts if part in PC_TYPES], power_on is not False)
         steps = []
         if 'strip' in parts:
             cmds = ([command('switch_led', power_on)] if power_on is not None
@@ -433,6 +433,8 @@ def main():
             if errors and not done:
                 raise RuntimeError('\n'.join(errors))
             return done, errors
+        # Chamado por quem aceita o trabalho: um clique descartado não conta.
+        job.accepted = lambda: mark_power([part for part in parts if part in PC_TYPES], power_on is not False)
         return job
 
     def report(result):
@@ -710,7 +712,9 @@ def main():
             for part in parts:
                 selections[part] = dict(sel)
         # Mesmo trabalho do Aplicar: a falha de uma parte não impede as outras.
-        live['pending'] = make_job(parts, lambda part: sel, positions=positions)  # só o mais recente importa
+        job = make_job(parts, lambda part: sel, positions=positions)  # só o mais recente importa
+        job.accepted()
+        live['pending'] = job
         live['event'].set()
 
     def live_done(result, error):
@@ -1408,6 +1412,7 @@ def main():
                 # Fita: só liga (mantém a cor dela). PC: restaura a seleção salva
                 # de cada parte, pois a placa volta ao padrão após reiniciar.
                 job = make_job(active_parts('all'), lambda part: selections[part], True)
+                job.accepted()
                 tasks.put((lambda: startup_on(job), 'startup_done'))
             root.after(3000, begin_startup)
     root.mainloop()
