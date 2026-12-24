@@ -1110,6 +1110,8 @@ def scrolling_text(parent, variable, max_lines=4):
     bar = ttk.Scrollbar(frame, orient='vertical', command=text.yview)
     text.configure(yscrollcommand=bar.set)
 
+    waiting = []
+
     def fit(*_):
         lines = (text.count('1.0', 'end', 'displaylines') or (1,))
         lines = lines[0] if isinstance(lines, tuple) else lines
@@ -1124,11 +1126,20 @@ def scrolling_text(parent, variable, max_lines=4):
         text.delete('1.0', 'end')
         text.insert('1.0', variable.get())
         text.configure(state='disabled')
-        text.after_idle(lambda: text.winfo_exists() and fit())
+        cancel()
+        waiting.append(text.after_idle(fit))
+
+    def cancel():
+        while waiting:
+            text.after_cancel(waiting.pop())
+
+    def close(_):
+        cancel()  # um temporizador órfão chamaria a função de outra janela
+        variable.trace_remove('write', trace)
 
     trace = variable.trace_add('write', show)
     text.bind('<Configure>', fit)
-    text.bind('<Destroy>', lambda _: variable.trace_remove('write', trace))
+    text.bind('<Destroy>', close)
     show()
     return frame
 
