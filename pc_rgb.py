@@ -7,6 +7,7 @@ placas ASUS B550 e memórias DDR4 RGB (ex.: ADATA XPG Spectrix).
 import copy
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -14,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from effects import (REQUIRED_STICKS, memory_effect_available, openrgb_modes, software_board_effect,
+from effects import (REQUIRED_STICKS, memory_effect_available, native_modes, openrgb_modes, software_board_effect,
                      speed_percent, uses_colour)
 from fx import LEDS_PER_STICK, effect_of, frame, is_animated, led_hex, led_rgb, usage_mask
 
@@ -22,6 +23,8 @@ HOST = '127.0.0.1'
 PORT = 6742
 # Tipos do OpenRGB: 0 = placa-mãe (inclui headers ARGB), 1 = memória RAM.
 TARGET_TYPES = (0, 1)
+# Qualquer outro tipo (placa de vídeo, teclado, mouse, cooler…). Só entra quando pedido.
+OTHER = 'other'
 
 OPENRGB_DIRS = [r'D:\Program Files\OpenRGB', r'C:\Program Files\OpenRGB',
                 os.path.expandvars(r'%LOCALAPPDATA%\Programs\OpenRGB')]
@@ -50,12 +53,14 @@ def white_hex(temperature):
 
 
 def find_openrgb(extra=None):
-    for folder in ([extra] if extra else []) + OPENRGB_DIRS:
+    installed = [str(Path(os.environ[name]) / 'OpenRGB')
+                 for name in ('ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') if os.environ.get(name)]
+    for folder in ([extra] if extra else []) + installed + OPENRGB_DIRS:
         exe = Path(folder)
         exe = exe if exe.suffix.lower() == '.exe' else exe / 'OpenRGB.exe'
         if exe.is_file():
             return str(exe)
-    return None
+    return shutil.which('OpenRGB.exe')
 
 
 def launch_openrgb(exe):
@@ -115,6 +120,10 @@ class PcLighting:
         self._modes = {}
         self.ram = RamAnimator(self, inputs)
         self.board = BoardAnimator(self, inputs)
+        # Menos quadros: um teclado ou uma placa de vídeo lentos seguram a mesma
+        # conexão usada pela animação das memórias.
+        self.other = BoardAnimator(self, inputs, types=(OTHER,), label='outros dispositivos', fps=10)
+        self.skipped = []  # dispositivos sem modo compatível no último comando
 
     def _connect(self, launch=True):
         if self._client is None:
@@ -166,7 +175,8 @@ class PcLighting:
 
     def _targets(self, client, types=None):
         types = self.types if types is None else tuple(types)
-        return [d for d in client.devices if int(d.type) in types]
+        return [d for d in client.devices
+                if int(d.type) in types or (OTHER in types and int(d.type) not in TARGET_TYPES)]
 
     def _run(self, action, launch=True):
         with self._lock:
@@ -184,6 +194,11 @@ class PcLighting:
     def devices(self, types=None):
         """Lista os nomes dos dispositivos que serão controlados."""
         return self._run(lambda c: [d.name for d in self._targets(c, types)])
+
+    def present(self, launch=False):
+        """Partes que o OpenRGB está vendo: 'board', 'ram' e/ou 'other'."""
+        kinds = {0: 'board', 1: 'ram'}
+        return self._run(lambda c: {kinds.get(int(d.type), 'other') for d in c.devices}, launch=launch)
 
     def scan(self, rescan=True):
         """Pede ao OpenRGB uma nova detecção e lista tudo o que ele encontrou,
@@ -207,8 +222,8 @@ class PcLighting:
                         for d in client.devices]
             return self._run(read)
 
-    def _apply_device(self, device, mode_names, colour, speed):
-        mode = pick_mode(device, mode_names) or pick_mode(device, ['Direct', 'Static'])
+    def _apply_device(self, device, mode_names, colour, speed, solid=True):
+        mode = pick_mode(device, mode_names) or (solid_mode(device) if solid else None)
         if mode is None:
             raise RuntimeError(f'{device.name}: nenhum modo compatível.')
         mode = copy.copy(mode)
@@ -231,7 +246,10 @@ class PcLighting:
         if 0 in types:
             # Um modo de hardware substitui a animação por software da placa.
             self.board.clear()
+        if OTHER in types:
+            self.other.clear()
         mode_names = openrgb_modes(effect)
+        animated = bool(native_modes(effect))
 
         def action(client):
             targets = self._targets(client, types)
@@ -239,9 +257,21 @@ class PcLighting:
                 raise RuntimeError('OpenRGB não encontrou o dispositivo. Para as memórias, '
                                    'abra o OpenRGB como administrador.')
             colour = None if rgb is None else self._colour_class()(*rgb)
+            done, self.skipped, problems = 0, [], []
             for device in targets:
-                self._apply_device(device, mode_names, colour, speed)
-            return len(targets)
+                if animated and by_software(device, mode_names):
+                    continue  # quem chamou anima este dispositivo em modo Direct
+                try:
+                    self._apply_device(device, mode_names, colour, speed, solid=not animated)
+                    done += 1
+                except OSError:
+                    raise  # conexão com o OpenRGB: reconecta e tenta de novo
+                except Exception as exc:  # só este dispositivo: segue com os demais
+                    self.skipped.append(device.name)
+                    problems.append(str(exc) if device.name in str(exc) else f'{device.name}: {exc}')
+            if not done and problems and len(problems) == len(targets):
+                raise RuntimeError(' '.join(problems))
+            return done
         return self._run(action)
 
     def set_rgb(self, rgb, types=None):
@@ -265,6 +295,9 @@ class PcLighting:
             # mesmo motor e as mesmas entradas reativas, em modo Direct.
             result += self.board.set(sel)
             rest = tuple(t for t in rest if t != 0)
+        if OTHER in rest and software_board_effect(effect_of(sel)):
+            result += self.other.set(sel)
+            rest = tuple(t for t in rest if t != OTHER)
         if rest:
             result += self._apply_hardware(sel, rest)
         return result
@@ -283,8 +316,15 @@ class PcLighting:
         rgb = scale(hex_to_rgb(led_hex(sel)), level)
         if sel.get('mode') == 'effect':
             effect = sel.get('effect', 'static')
-            return self.set_effect(effect, rgb if uses_colour(effect) else None,
-                                   sel.get('speed', 'medium'), types)
+            result = self.set_effect(effect, rgb if uses_colour(effect) else None,
+                                     sel.get('speed', 'medium'), types)
+            # Sem o modo no hardware, o app calcula o mesmo efeito em modo Direct.
+            skipped = self.skipped
+            for kind, animator in ((0, self.board), (OTHER, self.other)):
+                if kind in types and native_modes(effect):
+                    result += animator.set(sel, optional=True)
+            self.skipped = skipped
+            return result
         return self.set_rgb(rgb, types)
 
     def apply(self, hex_colour, brightness, types=None):
@@ -310,6 +350,7 @@ class PcLighting:
     def close(self):
         self.ram.stop()
         self.board.stop()
+        self.other.stop()
         with self._lock:
             self._disconnect()
 
@@ -326,7 +367,13 @@ DEVICE_KINDS = {0: 'Placa-mãe', 1: 'Memória', 2: 'Placa de vídeo', 3: 'Cooler
                 15: 'Gabinete', 16: 'Microfone', 17: 'Acessório', 18: 'Teclado numérico'}
 
 
-def describe_devices(found):
+def part_missing(part, present, seen):
+    """A parte não existe neste PC? Só responde sim quando o OpenRGB já listou algo
+    e ela nunca apareceu: hardware conhecido que sumiu precisa gerar aviso."""
+    return bool(present) and part not in present and part not in seen
+
+
+def describe_devices(found, other=False):
     """Texto curto para a tela a partir do resultado de PcLighting.scan()."""
     if not found:
         return 'O OpenRGB não encontrou nenhum dispositivo RGB. Abra o OpenRGB como administrador.'
@@ -339,7 +386,7 @@ def describe_devices(found):
         line = f'• {DEVICE_KINDS.get(kind, "Outro")}: {name}'
         if count > 1:
             line += f' ×{count}'
-        if kind not in TARGET_TYPES:
+        if kind not in TARGET_TYPES and not other:
             line += ' · não controlado pelo app'
         if len(zones) > 1:  # uma zona só não acrescenta informação
             for zone, leds in zones:
@@ -408,13 +455,16 @@ def board_colours(sel, t, led_count=LEDS_PER_STICK, inputs=None, led=False):
 
 
 class BoardAnimator:
-    """Saída por software para os LEDs endereçáveis da placa-mãe."""
+    """Saída por software para os LEDs endereçáveis da placa-mãe ou de outros tipos."""
 
     FPS = 30
     autostart = True
 
-    def __init__(self, pc, inputs=None):
+    def __init__(self, pc, inputs=None, types=(0,), label='a placa-mãe', fps=None):
         self.pc = pc
+        self.types, self.label = tuple(types), label
+        self.FPS = fps or self.FPS
+        self.skipped = []  # nomes sem o modo Direct, que não recebem efeitos por software
         self.inputs = inputs
         self.led_counts = {}
         self.known = []
@@ -426,28 +476,41 @@ class BoardAnimator:
         self._error_until = 0
         self._thread = None
 
-    def _inventory(self, devices):
+    def _inventory(self, devices, sel=None):
+        native = native_modes(effect_of(sel or self.sel or {}))
         self.known = []
         self.led_counts = {}
+        self.skipped = []
         for device in devices:
             leds = getattr(device, 'leds', None)
             if leds is not None and not leds:
                 continue  # header ARGB presente, mas sem posições: não é um destino
+            if native and pick_mode(device, native) is not None:
+                continue  # efeito clássico que o próprio hardware executa
+            if pick_mode(device, DIRECT_MODES) is None:
+                self.skipped.append(device.name)
+                continue
             self.known.append(device.id)
             self.led_counts[device.id] = len(leds) if leds is not None else LEDS_PER_STICK
         return list(self.known)
 
-    def addresses(self, refresh=False, launch=True):
+    def addresses(self, refresh=False, launch=True, sel=None):
         def read(client):
             if refresh:
                 client.update()
-            return self._inventory(self.pc._targets(client, (0,)))
+            return self._inventory(self.pc._targets(client, self.types), sel)
         return self.pc._run(read, launch=launch)
 
-    def set(self, sel):
-        addresses = self.addresses()
+    def set(self, sel, optional=False):
+        addresses = self.addresses(sel=sel)
         if not addresses:
-            raise RuntimeError('OpenRGB não encontrou a placa-mãe com LEDs endereçáveis.')
+            if optional:
+                return 0
+            if self.skipped:
+                raise RuntimeError('Este efeito precisa do modo Direct, que não existe em: '
+                                   + ', '.join(self.skipped) + '.')
+            raise RuntimeError(f'OpenRGB não encontrou {self.label} com LEDs endereçáveis.')
+        self.pc.skipped = list(self.skipped)
         with self._cond:
             self.sel, self.on = dict(sel), True
             self._touch()
@@ -520,8 +583,11 @@ class BoardAnimator:
         colour_cls = self.pc._colour_class()
 
         def action(client):
-            devices = self.pc._targets(client, (0,))
+            devices = self.pc._targets(client, self.types)
             self._inventory(devices)
+            if devices and not self.known and native_modes(effect_of(self.sel or {})):
+                self.clear()  # restaurado ao abrir, mas o hardware já faz sozinho
+                return
             devices = [device for device in devices if device.id in self.known]
             with self._cond:
                 if self.sel is None:
@@ -534,10 +600,7 @@ class BoardAnimator:
                 rgbs = (board_colours(sel, t, count, samples, led=True) if on
                         else [(0, 0, 0)] * count)
                 if self.pc._modes.get(device.id) != 'direct-board-sw':
-                    direct = pick_mode(device, ['Direct'])
-                    if direct is None:
-                        continue
-                    device.set_mode(direct)
+                    device.set_mode(pick_mode(device, DIRECT_MODES))
                     self.pc._modes[device.id] = 'direct-board-sw'
                 device.set_colors([colour_cls(*(round(c) for c in rgb)) for rgb in rgbs], fast=True)
         self.pc._run(action)
@@ -754,7 +817,7 @@ class RamAnimator:
                 if d is None or not rgbs:
                     continue
                 if self.pc._modes.get(d.id) != 'direct-sw':
-                    direct = pick_mode(d, ['Direct'])
+                    direct = pick_mode(d, DIRECT_MODES)
                     if direct is None:
                         continue
                     d.set_mode(direct)
@@ -789,6 +852,26 @@ class RamAnimator:
         return list(self.known)
 
     known = []  # últimos endereços vistos, na ordem escolhida
+
+
+def by_software(device, native):
+    """O dispositivo não tem o efeito no hardware, mas aceita cores quadro a quadro?"""
+    leds = getattr(device, 'leds', None)
+    return (pick_mode(device, native) is None and pick_mode(device, DIRECT_MODES) is not None
+            and (leds is None or bool(leds)))
+
+
+# Modo de cor por LED controlado pelo programa; algumas marcas o chamam de Custom.
+DIRECT_MODES = ['Direct', 'Custom']
+
+
+def solid_mode(device):
+    """Modo de cor fixa, com os nomes usados por marcas diferentes."""
+    named = pick_mode(device, ['Direct', 'Static', 'Custom', 'Solid Color', 'Solid', 'On'])
+    if named is not None:
+        return named
+    return next((m for m in getattr(device, 'modes', None) or []
+                 if getattr(m.color_mode, 'name', '') == 'PER_LED'), None)
 
 
 def pick_mode(device, names):

@@ -37,13 +37,14 @@ Consulte o [guia completo de recursos e efeitos](docs/guia-completo.md) e o [his
 | Item | Requisito |
 | --- | --- |
 | Sistema | Windows 10/11; a integração nativa ainda precisa de validação em diferentes PCs |
-| Dispositivo | Controlador Wi-Fi Tuya / Smart Life com comandos padrão RGB+CCT compatíveis |
-| Região desta versão | **Western America Data Center**, endpoint `openapi.tuyaus.com` |
+| Dispositivo | Controlador de luz Wi-Fi Tuya / Smart Life: RGB+CCT, só RGB ou só branco |
+| Região | Todos os data centers da Tuya: América (oeste e leste), Europa (central e ocidental), Índia, Singapura e China |
+| LEDs do PC | Opcional: qualquer placa-mãe, memória ou dispositivo que o OpenRGB reconheça |
 | Rede | Acesso à internet no PC e no controlador |
 | Tuya | Projeto com acesso válido à API, dispositivo vinculado e permissão de controle |
 | Para gerar o EXE | Python 3.11 ou superior, com Python Launcher e Tcl/Tk |
 
-Um dispositivo aparecer no Google Home não concede automaticamente acesso à API da Tuya. Esta versão não faz controle Bluetooth direto nem controle local pela rede. Outros data centers exigem adaptar `ENDPOINT` no código conforme a [documentação de endpoints da Tuya](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4).
+Um dispositivo aparecer no Google Home não concede automaticamente acesso à API da Tuya. Esta versão não faz controle Bluetooth direto nem controle local pela rede. O data center é escolhido em **Opções → Configurações** e precisa ser o mesmo do projeto na Tuya.
 
 ## Instalação no Windows
 
@@ -74,6 +75,7 @@ Em **Opções → Configurações**, preencha:
 | Access ID / Client ID | Overview do projeto Tuya vinculado à fita |
 | Access Secret | Overview do mesmo projeto |
 | Device ID | Devices → All Devices → linha do controlador |
+| Data center do projeto | O mesmo selecionado no projeto Tuya (padrão: Western America) |
 
 Clique em **Salvar e testar conexão**. Depois:
 
@@ -86,7 +88,7 @@ Clique em **Salvar e testar conexão**. Depois:
 
 ## Abas e efeitos
 
-- **Abas de dispositivo:** Geral, Fita, Placa-mãe e Memórias. Cada aba guarda a própria cor, o brilho e o efeito. Em Cor e Branco, **Aplicar em Geral** envia a mesma seleção para todos e a copia para as outras abas. Em **Geral → Efeitos**, marque um ou mais destinos: **Memórias**, **Placa-mãe** e **Fita**. Só os destinos marcados e compatíveis mudam; os demais conservam sua iluminação e seleção. Ligar/Desligar valem para a aba aberta, e o menu da bandeja liga/desliga tudo.
+- **Abas de dispositivo:** Geral, Fita, Placa-mãe, Memórias e, se ativada, Outros. Só aparecem as partes que o OpenRGB encontrou neste PC. Cada aba guarda a própria cor, o brilho e o efeito. Em Cor e Branco, **Aplicar em Geral** envia a mesma seleção para todos e a copia para as outras abas. Em **Geral → Efeitos**, marque um ou mais destinos: **Memórias**, **Placa-mãe** e **Fita**. Só os destinos marcados e compatíveis mudam; os demais conservam sua iluminação e seleção. Ligar/Desligar valem para a aba aberta, e o menu da bandeja liga/desliga tudo.
 - **Modos:** Cor, Branco e Efeitos.
 - **Programas que interferem nos LEDs:** use um controlador de iluminação por vez. **Opções → Programas que interferem nos LEDs** lista processos com nome e PID, serviços e componentes instalados. Compare o PID na aba **Detalhes** do Gerenciador de Tarefas. Os auxiliares `ArmourySocketServer.exe` e `ArmouryHtmlDebugServer.exe`, quando encontrados sem o controlador ou o app principal da ASUS, aparecem nessa lista sem gerar alerta. **Parar como administrador** pede confirmação do UAC para a ação e verifica depois se os processos pararam. A desinstalação é uma ação separada.
 - **Painel da bandeja:** clique no ícone perto do relógio para abrir os controles rápidos. Escolha **Geral**, **Fita**, **Placa-mãe** ou **Memórias**. Em **Memórias**, marque os pentes que deseja controlar. O painel oferece cor, branco, efeito, brilho e velocidade, além de ligar e desligar. **Abrir controles** abre a janela na aba escolhida. Clique fora ou pressione Esc para fechar.
@@ -97,6 +99,8 @@ Clique em **Salvar e testar conexão**. Depois:
 ## LEDs da placa-mãe e das memórias (OpenRGB)
 
 Com a opção **Sincronizar placa-mãe e memórias (OpenRGB)**, cada **Aplicar**, **Ligar** e **Desligar** também vale para a placa-mãe (inclusive headers ARGB) e para as memórias RGB. Pensado para a ASUS TUF GAMING B550M-PLUS com memórias ADATA/XPG DDR4; a detecção via SDK foi confirmada nesse ambiente. A orientação física dos efeitos e a nova proporção por uso da RAM ainda precisam de conferência visual.
+
+Em outros PCs, o app se adapta ao que o OpenRGB encontra: sem placa-mãe RGB ou sem memórias RGB, a aba correspondente não aparece e o restante funciona normalmente. Marque **Incluir placa de vídeo, teclado, mouse e outros** em **Opções → Configurações** para controlar também os demais dispositivos na aba **Outros**. A opção começa desativada, para não mudar a iluminação deles sem você pedir. Se o OpenRGB estiver em uma pasta incomum, use **Localizar OpenRGB…**.
 
 O SDK Aura do Armoury Crate não lista dispositivos nas versões atuais, por isso a integração usa o [OpenRGB](https://openrgb.org/):
 
@@ -147,6 +151,8 @@ Não publique credenciais, tokens, seu arquivo `config.json` ou prints que mostr
 | Fans/cooler ARGB não mudam de cor | O app só alcança o que está ligado no conector ARGB da placa-mãe. Fans ligados no hub/controladora do gabinete seguem o botão do gabinete; ligue-os no header ARGB (com um divisor 3 pinos 5 V, se preciso) ou ponha o hub em modo sincronizado com a placa. Depois clique em **Verificar dispositivos** |
 
 ## Comandos Tuya utilizados
+
+O app lê uma vez os comandos e as faixas que o controlador declara e converte cor, brilho e temperatura para eles. Os códigos abaixo são os preferidos; `bright_value`, `temp_value` e `colour_data` (escala 0–255 ou 0–1000) também funcionam. Em fitas só RGB, o branco é aproximado com as cores. Os efeitos na fita exigem `scene_data_v2`.
 
 | Função | Comando |
 | --- | --- |

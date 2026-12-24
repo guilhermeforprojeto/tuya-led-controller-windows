@@ -8,7 +8,7 @@ Cadastre seu controlador Wi-Fi no Tuya Smart ou Smart Life e confirme que conseg
 
 Acesse a [Tuya Developer Platform](https://platform.tuya.com/). Em **Cloud → Project Management** (em outras versões, **Cloud → Development**), crie um projeto **Smart Home**.
 
-Selecione um data center que atenda à região da conta do aplicativo. Este programa está configurado para **Western America Data Center**. Não escolha essa região apenas por usar o programa: se sua conta estiver em outro centro, adapte o endpoint no código conforme a [lista oficial](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4).
+Selecione um data center que atenda à região da conta do aplicativo. O programa funciona com todos os data centers da [lista oficial](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4): escolha o mesmo em **Opções → Configurações → Data center do projeto**.
 
 ## 3. Confira serviços e cotas
 
@@ -26,11 +26,11 @@ Se aparecer uma mensagem de data center sem acesso, volte a **Overview → Edit*
 
 Se a permissão estiver apenas como **Read**, clique em **Change** e converta o dispositivo para controlável. Essa conversão consome uma vaga da cota de dispositivos controláveis.
 
-Em **Debug Device → Device Debugging**, verifique a existência dos comandos `switch_led`, `work_mode`, `bright_value_v2`, `temp_value_v2` e `colour_data_v2`. Teste o liga/desliga. O painel pode enviar também outros campos: confira os valores antes de enviar.
+Em **Debug Device → Device Debugging**, veja quais comandos o dispositivo oferece. O programa lê essa lista sozinho e aceita os códigos com e sem `_v2` (por exemplo, `colour_data_v2` ou `colour_data`). Teste o liga/desliga. O painel pode enviar também outros campos: confira os valores antes de enviar.
 
 ## 6. Preencha o programa
 
-Copie o **Device ID** da lista. Em **Overview**, encontre **Access ID** e **Access Secret**. Use os três campos em **Configuração** no Controle LED e clique em **Salvar e testar conexão**.
+Copie o **Device ID** da lista. Em **Overview**, encontre **Access ID** e **Access Secret**. Preencha os três campos em **Configurações** no Controle LED, escolha o data center e clique em **Salvar e testar conexão**.
 
 Se recriar o projeto, use as chaves novas. Não compartilhe o Secret em issues ou prints.
 

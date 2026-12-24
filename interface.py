@@ -700,32 +700,48 @@ class ChipGrid(_Canvas):
 class DestinationPicker(_Canvas):
     """Destinos simultâneos de um efeito, com incompatíveis desabilitados."""
 
-    OPTIONS = (('ram', 'Memórias'), ('board', 'Placa-mãe'), ('strip', 'Fita'))
+    OPTIONS = (('ram', 'Memórias'), ('board', 'Placa-mãe'), ('strip', 'Fita'),
+               ('other', 'Outros'))
 
     def __init__(self, parent, variable, effect, height=34, gap=6):
         super().__init__(parent, height=height, cursor='hand2', takefocus=True)
         self.variable, self.effect, self.gap = variable, effect, gap
+        self.row_h = height
+        self.options = self.OPTIONS[:3]  # "Outros" é opcional
         self._hover = None
         self.bind('<Configure>', lambda _: self.redraw())
         self.bind('<Button-1>', self._click)
-        self.bind('<Motion>', lambda event: self._set_hover(self._index_at(event.x)))
+        self.bind('<Motion>', lambda event: self._set_hover(self._index_at(event.x, event.y)))
         self.bind('<Leave>', lambda _: self._set_hover(None))
-        for number, (key, _) in enumerate(self.OPTIONS, start=1):
-            self.bind(str(number), lambda _event, destination=key: self.toggle(destination))
+        for number in range(1, len(self.OPTIONS) + 1):
+            self.bind(str(number), lambda _event, n=number: self.press(n))
         self.watch(variable)
         self.watch(effect)
 
     def chosen(self):
-        return effect_destinations(self.effect.get(), self.variable.get())
+        shown = [key for key, _ in self.options]
+        return tuple(key for key in effect_destinations(self.effect.get(), self.variable.get()) if key in shown)
+
+    def set_visible(self, keys):
+        options = tuple(option for option in self.OPTIONS if option[0] in keys)
+        if options != self.options:
+            self.options = options
+            # Quatro destinos em duas linhas: numa só, os nomes não cabem na coluna.
+            rows = 2 if len(options) > 3 else 1
+            self.configure(height=rows * self.row_h + (rows - 1) * self.gap)
+            self.redraw()
 
     def _cell(self, index):
-        width = (self.winfo_width() - 2 * self.gap) / 3
-        return index * (width + self.gap), index * (width + self.gap) + width
+        columns = 2 if len(self.options) > 3 else max(1, len(self.options))
+        width = (self.winfo_width() - (columns - 1) * self.gap) / columns
+        row, column = divmod(index, columns)
+        x, y = column * (width + self.gap), row * (self.row_h + self.gap)
+        return x, y, x + width, y + self.row_h
 
-    def _index_at(self, x):
-        for index in range(3):
-            start, end = self._cell(index)
-            if start <= x <= end:
+    def _index_at(self, x, y):
+        for index in range(len(self.options)):
+            x0, y0, x1, y1 = self._cell(index)
+            if x0 <= x <= x1 and y0 <= y <= y1:
                 return index
         return None
 
@@ -734,8 +750,13 @@ class DestinationPicker(_Canvas):
             self._hover = index
             self.redraw()
 
+    def press(self, number):
+        if number <= len(self.options):
+            self.toggle(self.options[number - 1][0])
+
     def toggle(self, destination):
-        if destination not in compatible_destinations(self.effect.get()):
+        if (destination not in compatible_destinations(self.effect.get()) or
+                destination not in (key for key, _ in self.options)):
             return
         chosen = set(self.chosen())
         if destination in chosen and len(chosen) == 1:
@@ -745,27 +766,26 @@ class DestinationPicker(_Canvas):
 
     def _click(self, event):
         self.focus_set()
-        index = self._index_at(event.x)
+        index = self._index_at(event.x, event.y)
         if index is not None:
-            self.toggle(self.OPTIONS[index][0])
+            self.toggle(self.options[index][0])
 
     def redraw(self):
         self.delete('all')
         allowed = compatible_destinations(self.effect.get())
         chosen = set(self.chosen())
-        height = self.winfo_height()
-        for index, (key, text) in enumerate(self.OPTIONS):
-            start, end = self._cell(index)
+        for index, (key, text) in enumerate(self.options):
+            start, top, end, bottom = self._cell(index)
             selected, enabled = key in chosen, key in allowed
             base = mix(self.cget('bg'), SURFACE_2, 0.75)
             fill = (mix(self.cget('bg'), ACCENT, 0.24) if selected else
                     mix(base, '#ffffff', 0.06) if index == self._hover and enabled else base)
             if not enabled:
                 fill = self.cget('bg')
-            self.shape(start, 0, end, height - 1, FREE_R, fill=fill,
+            self.shape(start, top, end, bottom - 1, FREE_R, fill=fill,
                        outline=ACCENT if self.has_focus() and selected else LINE)
             label = ('✓ ' if selected else '') + text
-            self.create_text((start + end) / 2, height / 2, text=label,
+            self.create_text((start + end) / 2, (top + bottom) / 2, text=label,
                              fill=ACCENT_SOFT if selected else TEXT_2 if enabled else MUTED,
                              font=(FONT, 9, 'bold' if selected else 'normal'))
 
@@ -1032,14 +1052,23 @@ def setup_theme(root):
     style.configure('TCheckbutton', background=BG, foreground=TEXT)
     style.map('TCheckbutton', background=[('active', BG)])
     style.configure('TEntry', fieldbackground=SURFACE_2, foreground=TEXT, insertcolor=TEXT)
+    style.configure('TCombobox', fieldbackground=SURFACE_2, background=SURFACE_3, foreground=TEXT,
+                    arrowcolor=TEXT_2, bordercolor=SURFACE_3, lightcolor=SURFACE_2, darkcolor=SURFACE_2, padding=4)
+    style.map('TCombobox', fieldbackground=[('readonly', SURFACE_2)], foreground=[('readonly', TEXT)],
+              selectbackground=[('readonly', SURFACE_2)], selectforeground=[('readonly', TEXT)],
+              bordercolor=[('focus', ACCENT)])
+    for option, value in (('background', SURFACE_2), ('foreground', TEXT),
+                          ('selectBackground', ACCENT), ('selectForeground', ACCENT_TEXT)):
+        root.option_add('*TCombobox*Listbox.' + option, value)
     style.configure('TSeparator', background=LINE)
     style.configure('Vertical.TScrollbar', background=SURFACE_3, troughcolor=BG, bordercolor=BG,
                     arrowcolor=MUTED, lightcolor=SURFACE_3, darkcolor=SURFACE_3)
     style.map('Vertical.TScrollbar', background=[('active', MUTED)])
 
 
-TARGETS = [('all', 'Geral'), ('strip', 'Fita'), ('board', 'Placa-mãe'), ('ram', 'Memórias')]
-PC_TARGETS = ('board', 'ram')
+TARGETS = [('all', 'Geral'), ('strip', 'Fita'), ('board', 'Placa-mãe'), ('ram', 'Memórias'),
+           ('other', 'Outros')]
+PC_TARGETS = ('board', 'ram', 'other')
 PALETTE = FAVOURITES[:7]
 RAINBOW = ['#ff4040', '#ffb040', '#f0f040', '#40e080', '#40a0ff', '#b060ff']
 
@@ -1069,6 +1098,39 @@ def warning_banner(parent, variable, on_click, wraplength=300):
     button.configure(width=84)
     button.pack(side='right', padx=(8, 0))
     return banner
+
+
+def scrolling_text(parent, variable, max_lines=4):
+    """Texto que cresce até max_lines e depois rola, para não empurrar os botões da janela."""
+    frame = tk.Frame(parent, bg=BG)
+    text = tk.Text(frame, width=1, height=1, wrap='word', bg=BG, fg=TEXT, bd=0, font=(FONT, 9),
+                   highlightthickness=1, highlightbackground=BG, highlightcolor=ACCENT,
+                   selectbackground=ACCENT, selectforeground=ACCENT_TEXT, state='disabled')
+    text.pack(side='left', fill='both', expand=True)
+    bar = ttk.Scrollbar(frame, orient='vertical', command=text.yview)
+    text.configure(yscrollcommand=bar.set)
+
+    def fit(*_):
+        lines = (text.count('1.0', 'end', 'displaylines') or (1,))
+        lines = lines[0] if isinstance(lines, tuple) else lines
+        text.configure(height=max(1, min(max_lines, lines)), takefocus=lines > max_lines)
+        if lines > max_lines:
+            bar.pack(side='right', fill='y', before=text)
+        else:
+            bar.pack_forget()
+
+    def show(*_):
+        text.configure(state='normal')
+        text.delete('1.0', 'end')
+        text.insert('1.0', variable.get())
+        text.configure(state='disabled')
+        text.after_idle(lambda: text.winfo_exists() and fit())
+
+    trace = variable.trace_add('write', show)
+    text.bind('<Configure>', fit)
+    text.bind('<Destroy>', lambda _: variable.trace_remove('write', trace))
+    show()
+    return frame
 
 
 class PanelViewport(tk.Frame):
@@ -1270,7 +1332,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         side='left', expand=True, fill='x', padx=(0, 4))
     PillButton(power_row, 'Desligar', lambda: set_power(False), height=38).pack(
         side='left', expand=True, fill='x', padx=(4, 0))
-    Switch(controls, v.pc_sync, 'Controlar placa-mãe e memórias (OpenRGB)').pack(fill='x', pady=(10, 0))
+    Switch(controls, v.pc_sync, 'Controlar LEDs do PC (OpenRGB)').pack(fill='x', pady=(10, 0))
 
     Segmented(library, v.mode, [('colour', 'Cor'), ('white', 'Branco'), ('effect', 'Efeitos')],
               height=36).pack(fill='x')
@@ -1352,7 +1414,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         return v.target.get() == 'all' and v.mode.get() == 'effect'
 
     def general_destinations():
-        return effect_destinations(v.effect.get(), v.effect_targets.get())
+        return destination_picker.chosen()  # só os destinos que existem neste PC
 
     def composite_mode():
         return (general_effect() and ram is not None and v.pc_sync.get() and
@@ -1360,7 +1422,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
 
     def led_area():
         if composite_mode():
-            return 110
+            return 110 if 'ram' in general_destinations() else 18
         return 52 + 22 + 30 if not sticks_mode() else 20 + v.stick_count.get() * 20 + 24
 
     def draw_led(t=None):
@@ -1457,7 +1519,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
             detail = colour.upper() + ' · clique para mais cores' if name else 'Clique para mais cores'
         if composite_mode():
             cy = 38
-            names = {'ram': 'Memórias', 'board': 'Placa-mãe', 'strip': 'Fita ao Aplicar'}
+            names = {'ram': 'Memórias', 'board': 'Placa-mãe', 'strip': 'Fita ao Aplicar', 'other': 'Outros'}
             detail = ' · '.join(names[part] for part in general_destinations())
         elif sticks_mode():
             detail = 'Prévia das memórias'
@@ -1472,10 +1534,12 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
 
     def update(*_):
         nonlocal tool_layout
-        if not v.pc_sync.get() and v.target.get() in PC_TARGETS:
+        parts = v.parts.get().split(',') if v.pc_sync.get() else []
+        if v.target.get() in PC_TARGETS and v.target.get() not in parts:
             v.target.set('all')
             return
-        targets.set_visible([k for k, _ in TARGETS if v.pc_sync.get() or k not in PC_TARGETS])
+        targets.set_visible([k for k, _ in TARGETS if k in parts or k not in PC_TARGETS])
+        destination_picker.set_visible(['strip', *parts] if v.pc_sync.get() else ['ram', 'board', 'strip'])
         mode = v.mode.get()
         if general_effect():
             if not destination_box.winfo_manager():
@@ -1538,7 +1602,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
         target = v.target.get()
         local = v.pc_sync.get()
         strip = ram.strip_ready() if ram is not None and hasattr(ram, 'strip_ready') else True
-        if local and target in ('board', 'ram'):
+        if local and target in PC_TARGETS:
             show_action, text, hint = False, '', ''
         elif local and target == 'all':
             strip_selected = mode != 'effect' or 'strip' in general_destinations()
@@ -1573,7 +1637,7 @@ def build_panel(frame, v, pick, apply_selection, set_power, effects, fix_conflic
             banner.pack_forget()
 
     for variable in (v.target, v.mode, v.colour, v.brightness, v.temperature, v.effect, v.pc_sync,
-                     v.speed, v.sticks, v.stick_count, v.detected_sticks, v.white, v.effect_targets, v.ram_usage):
+                     v.speed, v.sticks, v.stick_count, v.detected_sticks, v.white, v.effect_targets, v.ram_usage, v.parts):
         variable.trace_add('write', update)
     v.warning_short.trace_add('write', update_warning)
     update()

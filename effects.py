@@ -5,10 +5,10 @@ import math
 # chave, nome na tela, usa a cor escolhida, modos OpenRGB em ordem de preferência
 EFFECTS = [
     ('static', 'Estático', True, ['Direct', 'Static']),
-    ('breathing', 'Respirar', True, ['Breathing']),
-    ('flashing', 'Piscar', True, ['Flashing']),
-    ('rainbow', 'Arco-íris', False, ['Rainbow', 'Spectrum Cycle']),
-    ('cycle', 'Ciclo de cores', False, ['Spectrum Cycle', 'Rainbow']),
+    ('breathing', 'Respirar', True, ['Breathing', 'Pulse']),
+    ('flashing', 'Piscar', True, ['Flashing', 'Strobe', 'Blink']),
+    ('rainbow', 'Arco-íris', False, ['Rainbow', 'Rainbow Wave', 'Spectrum Cycle', 'Color Cycle']),
+    ('cycle', 'Ciclo de cores', False, ['Spectrum Cycle', 'Color Cycle', 'Rainbow', 'Rainbow Wave']),
     ('chase', 'Perseguição', True, ['Chase Fade', 'Chase']),
     ('flicker', 'Cintilar', False, ['Random Flicker', 'Flashing']),
 ]
@@ -61,8 +61,9 @@ REQUIRED_STICKS = {key: 4 for key, *_ in FOUR_STICK_EFFECTS}
 
 # Destinos no Geral. A fita aceita somente as cenas Tuya; a placa recebe os
 # efeitos clássicos por hardware e os demais por software, exceto os que foram
-# desenhados para a geometria específica de quatro pentes.
-DESTINATIONS = ('ram', 'board', 'strip')
+# desenhados para a geometria específica de quatro pentes. Os outros dispositivos do
+# OpenRGB (GPU, teclado…) seguem as regras da placa.
+DESTINATIONS = ('ram', 'board', 'strip', 'other')
 STRIP_EFFECT_KEYS = frozenset(key for key, *_ in EFFECTS)
 BOARD_SOFTWARE_EFFECTS = frozenset(key for key, *_ in MEMORY_EFFECTS) - frozenset(REQUIRED_STICKS)
 
@@ -70,7 +71,7 @@ BOARD_SOFTWARE_EFFECTS = frozenset(key for key, *_ in MEMORY_EFFECTS) - frozense
 def compatible_destinations(effect):
     allowed = set(DESTINATIONS)
     if effect in REQUIRED_STICKS:
-        allowed.discard('board')
+        allowed -= {'board', 'other'}
     if effect not in STRIP_EFFECT_KEYS:
         allowed.discard('strip')
     return tuple(destination for destination in DESTINATIONS if destination in allowed)
@@ -133,6 +134,11 @@ def uses_colour(effect):
 
 def openrgb_modes(effect):
     return BY_KEY.get(effect, BY_KEY['static'])[3]
+
+
+def native_modes(effect):
+    """Modos de hardware de um efeito clássico animado; vazio para os demais."""
+    return openrgb_modes(effect) if effect in STRIP_EFFECT_KEYS and effect != 'static' else []
 
 
 def hex_to_hs(hex_colour):

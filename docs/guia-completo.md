@@ -10,6 +10,9 @@ Este guia descreve os recursos implementados até o commit 76e86d1, incluindo a 
 | Fita | Controla a fita Wi-Fi Tuya/Smart Life configurada. |
 | Placa-mãe | Controla os dispositivos e zonas compatíveis expostos pelo OpenRGB. |
 | Memórias | Permite selecionar pentes e manter cores, efeitos e energia independentes. |
+| Outros | Opcional. Controla placa de vídeo, teclado, mouse, cooler e os demais dispositivos do OpenRGB. |
+
+As abas do PC aparecem conforme o hardware encontrado pelo OpenRGB. No catálogo abaixo, os efeitos compatíveis com a placa-mãe também valem para **Outros**; os que não são clássicos exigem o modo Direct (ou Custom) no dispositivo.
 
 Em Geral → Efeitos, destinos não marcados conservam sua iluminação e seleção. A fita aceita os sete efeitos clássicos. A placa usa modos de hardware nos clássicos e saída por software nos demais compatíveis. Efeitos desenhados para quatro pentes são exclusivos das memórias.
 

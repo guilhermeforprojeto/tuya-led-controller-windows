@@ -34,8 +34,8 @@ class EffectTests(unittest.TestCase):
         self.assertLess(fast[0]['unit_gradient_duration'], slow[0]['unit_gradient_duration'])
 
     def test_general_destinations_respect_effect_compatibility(self):
-        self.assertEqual(compatible_destinations('audio'), ('ram', 'board'))
-        self.assertEqual(compatible_destinations('breathing'), ('ram', 'board', 'strip'))
+        self.assertEqual(compatible_destinations('audio'), ('ram', 'board', 'other'))
+        self.assertEqual(compatible_destinations('breathing'), ('ram', 'board', 'strip', 'other'))
         self.assertEqual(compatible_destinations('brick_breaker'), ('ram',))
         self.assertEqual(effect_destinations('audio', 'ram,board,strip'), ('ram', 'board'))
         self.assertEqual(effect_destinations('breathing', ['strip']), ('strip',))

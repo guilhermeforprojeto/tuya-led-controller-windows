@@ -16,10 +16,11 @@ The UI is in Portuguese. No prebuilt binary is included in the source package. T
 
 ## Requirements and limits
 
-- Windows 10/11 and a compatible Tuya RGB+CCT controller with standard commands.
+- Windows 10/11 and a Tuya light controller (RGB+CCT, RGB only or white only). The app reads the commands and ranges the controller reports; strip effects need `scene_data_v2`.
 - A valid Tuya Cloud project linked to your app account, with device control permission.
 - Internet access on both PC and controller.
-- This version uses **Western America** (`openapi.tuyaus.com`). Other regions require updating `ENDPOINT` in the code to match the [official endpoint list](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4).
+- All [Tuya data centers](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4) are supported. Pick the one used by your project under **Data center do projeto** (default: Western America).
+- Other OpenRGB devices (GPU, keyboard, mouse, cooler) can be controlled in the **Outros** tab after enabling **Incluir placa de vídeo, teclado, mouse e outros**. Tabs for hardware the PC does not have stay hidden.
 - Credentials are stored as local plaintext in `%APPDATA%/ControleLED/config.json`. Never commit them.
 - Startup occurs after user login. Closing the window keeps the tray app running; **Sair** exits.
 - LED power-on at startup is optional. Disabled means no change to the existing LED state.

@@ -179,6 +179,27 @@ class TkDestinationTests(unittest.TestCase):
         picker.toggle('strip')
         self.assertIn('strip', picker.chosen())
 
+    def test_optional_destination_only_counts_when_visible(self):
+        import tkinter as tk
+        from interface import DestinationPicker
+        targets = tk.StringVar(self.root, 'ram,other')
+        picker = DestinationPicker(self.root, targets, tk.StringVar(self.root, 'breathing'))
+        picker.pack()
+        self.assertEqual(picker.chosen(), ('ram',))
+        picker.toggle('other')
+        self.assertEqual(targets.get(), 'ram,other')
+        picker.set_visible(['ram', 'board', 'strip', 'other'])
+        self.assertEqual(picker.chosen(), ('ram', 'other'))
+        picker.winfo_width = lambda: 300  # a janela do teste fica oculta
+        cells = [picker._cell(i) for i in range(4)]
+        picker.set_visible(['board', 'strip'])
+        picker.press(1)  # as teclas seguem os botões visíveis
+        self.assertIn('board', picker.chosen())
+        picker.press(4)
+        picker.set_visible(['ram', 'board', 'strip', 'other'])
+        for i, (x0, y0, x1, y1) in enumerate(cells):
+            self.assertEqual(picker._index_at((x0 + x1) / 2, (y0 + y1) / 2), i)
+
     def test_general_equalizer_preview_distinguishes_ram_and_lower_right_board(self):
         import tkinter as tk
         from tkinter import ttk
@@ -193,7 +214,7 @@ class TkDestinationTests(unittest.TestCase):
             temperature=tk.IntVar(self.root, 500), effect=tk.StringVar(self.root, 'audio'),
             speed=tk.IntVar(self.root, 50), white=tk.IntVar(self.root, 0),
             ram_usage=tk.BooleanVar(self.root, False),
-            effect_targets=tk.StringVar(self.root, 'ram,board'), pc_sync=tk.BooleanVar(self.root, True),
+            effect_targets=tk.StringVar(self.root, 'ram,board'), parts=tk.StringVar(self.root, 'board,ram'), pc_sync=tk.BooleanVar(self.root, True),
             power=tk.StringVar(self.root, 'Fita: ligada'), warning_short=tk.StringVar(self.root, ''),
             source_status=tk.StringVar(self.root, ''), sticks=tk.StringVar(self.root, '1234'),
             detected_sticks=tk.IntVar(self.root, 4), stick_count=tk.IntVar(self.root, 4),
@@ -242,6 +263,15 @@ class TkDestinationTests(unittest.TestCase):
                 self.assertFalse(usage.master.winfo_manager())
                 v.ram_usage.set(False)
                 v.target.set('all')
+        # PC sem memórias RGB: a aba e a prévia delas somem.
+        v.effect_targets.set('ram,board,other')
+        v.parts.set('board,other')
+        panel.tick(0)
+        texts = {canvas.itemcget(item, 'text') for canvas in canvases(self.root)
+                 for item in canvas.find_all() if canvas.type(item) == 'text'}
+        self.assertNotIn('Memórias', texts)
+        self.assertIn('Placa-mãe', texts)
+        self.assertIn('Outros', texts)
 
 
 

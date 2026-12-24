@@ -2,6 +2,16 @@
 
 O [guia completo](guia-completo.md) apresenta o catálogo dos 37 efeitos, compatibilidade por destino, controles, exemplos de uso e limitações da versão atual.
 
+## 23/12/2026 — Funciona em outros PCs e controladores
+
+- **Região Tuya:** os sete data centers podem ser escolhidos em **Opções → Configurações**. Configurações antigas continuam em Western America.
+- **Controlador Tuya:** o app lê os comandos e as faixas do dispositivo e se adapta a códigos com e sem `_v2`, fitas só RGB e luzes só brancas. Quando o controlador não aceita cor ou efeitos, o app explica o motivo.
+- **Hardware do PC:** partes que o PC não tem ficam fora das abas e dos comandos. A falha de um dispositivo não impede mais os outros de mudar.
+- **Aba Outros (opcional, desativada por padrão):** placa de vídeo, teclado, mouse, cooler e demais dispositivos do OpenRGB.
+- **OpenRGB:** procurado nas pastas de programas do Windows e no PATH, com **Localizar OpenRGB…** para outros locais. Modos com nomes de outras marcas (Custom, Rainbow Wave, Color Cycle) também são reconhecidos.
+
+**Validação:** testes automatizados e uma execução do app com um PC simulado (placa-mãe, placa de vídeo, teclado e controlador Tuya sem `_v2` na Europa). Na fita real, só a leitura de estado e de comandos foi conferida. Outras regiões, outros controladores e dispositivos da aba Outros ainda precisam de teste em hardware real.
+
 ## 06/12/2026 — Verificar dispositivos e licença MIT
 
 Em **Opções → Configurações**, o botão **Testar OpenRGB** virou **Verificar dispositivos**. Ele pede ao OpenRGB uma nova detecção e mostra tudo o que foi encontrado:

@@ -14,7 +14,9 @@ import urllib.error
 from collections import deque
 from pathlib import Path
 
-ENDPOINT = 'https://openapi.tuyaus.com'
+from tuya_devices import (REGIONS, endpoint, light_profile, profile_key, read_status, region_of,
+                          translate)
+
 DEVICE = ''
 
 
@@ -36,9 +38,17 @@ def make_headers(client, secret, method, path, body, token='', timestamp=None):
     return headers
 
 
+class Offline(RuntimeError):
+    """Sem acesso à Tuya: não diz nada sobre o que o controlador aceita."""
+
+
 class Tuya:
-    def __init__(self, config):
+    def __init__(self, config, on_profile=None):
         self.config = dict(config)
+        self.on_profile = on_profile  # recebe o perfil lido do controlador, para guardar
+        saved = self.config.get('tuya_profile') or {}
+        self.profile = saved.get('profile') if saved.get('key') == profile_key(self.config) else None
+        self.learn_after = 0
         self.token = ''
         self.expires = 0
         self.timeout = 15
@@ -46,7 +56,7 @@ class Tuya:
     def raw(self, method, path, payload=None, token=''):
         body = b'' if payload is None else json.dumps(payload, separators=(',', ':')).encode()
         headers = make_headers(self.config['client_id'], self.config['secret'], method, path, body, token)
-        req = urllib.request.Request(ENDPOINT+path, data=body if payload is not None else None,
+        req = urllib.request.Request(endpoint(self.config.get('region'))+path, data=body if payload is not None else None,
                                      headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as response:
@@ -54,7 +64,7 @@ class Tuya:
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f'Erro HTTP {exc.code}. Confira a conexão e as permissões da Tuya.') from None
         except (urllib.error.URLError, TimeoutError):
-            raise RuntimeError('Não foi possível acessar a Tuya. Confira sua internet.') from None
+            raise Offline('Não foi possível acessar a Tuya. Confira sua internet.') from None
         if not data.get('success'):
             code = str(data.get('code', '?'))
             hints = {'1004': 'Confira Access ID e Secret do projeto atual.',
@@ -83,6 +93,32 @@ class Tuya:
             raise RuntimeError('A Tuya não aceitou o comando.')
         return result
 
+    def learn(self):
+        """Lê uma vez os códigos e as faixas do controlador. Se não der, o app segue
+        com os comandos padrão e só pergunta de novo depois de dez minutos."""
+        if self.profile is not None or time.time() < self.learn_after:
+            return
+        self.learn_after = time.time() + 600
+        try:
+            self.profile = light_profile(self.request('GET', 'functions'))
+        except Offline:
+            self.learn_after = 0  # pergunta de novo assim que a internet voltar
+            raise
+        except RuntimeError:
+            return
+        if self.profile is not None and self.on_profile:
+            self.on_profile(self.profile)
+
+    def send_light(self, commands, learn=True):
+        """Envia comandos do app já traduzidos para este controlador."""
+        if learn:
+            self.learn()
+        return self.send(translate(commands, self.profile))
+
+    def read_light(self):
+        self.learn()
+        return read_status(self.request('GET', 'status'), self.profile)
+
 
 def command(code, value):
     return {'code': code, 'value': value}
@@ -90,10 +126,10 @@ def command(code, value):
 
 def main():
     import tkinter as tk
-    from tkinter import ttk, colorchooser, messagebox
+    from tkinter import ttk, colorchooser, filedialog, messagebox
     import pystray
     from windows_integration import SessionListener, startup_enabled, set_startup
-    from pc_rgb import PcLighting, describe_devices, find_openrgb, launch_openrgb
+    from pc_rgb import OTHER, PcLighting, describe_devices, find_openrgb, launch_openrgb, part_missing
     startup_launch = '--startup' in sys.argv
     mutex = None
     if os.name == 'nt':
@@ -122,7 +158,8 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     config_path = folder / 'config.json'
     config = {'client_id': '', 'secret': '', 'device_id': DEVICE, 'led_on_start': False,
-              'led_off_shutdown': False, 'pc_sync': False, 'last': {}}
+              'led_off_shutdown': False, 'pc_sync': False, 'other_sync': False,
+              'region': '', 'last': {}}
     try:
         config.update(json.loads(config_path.read_text(encoding='utf-8')))
     except (OSError, ValueError):
@@ -146,7 +183,7 @@ def main():
     def shutdown_off():
         if config.get('pc_sync'):
             try:
-                state['pc'].off((0, 1))  # local e rápido: vem antes da nuvem
+                state['pc'].off((0, 1, OTHER) if config.get('other_sync') else (0, 1))  # local e rápido: vem antes da nuvem
                 log('Desligamento: LEDs do PC apagados.')
             except Exception as exc:
                 log('Desligamento: falha no OpenRGB: ' + str(exc))
@@ -158,7 +195,8 @@ def main():
             # Reutiliza o token já obtido para reduzir o tempo no encerramento.
             current = state['api']
             api.token, api.expires = current.token, current.expires
-            api.send([command('switch_led', False)])
+            api.profile = current.profile
+            api.send_light([command('switch_led', False)], learn=False)
             log('Desligamento: comando aceito pela Tuya.')
         except Exception as exc:
             log('Desligamento: falha ao enviar comando: ' + str(exc))
@@ -166,7 +204,7 @@ def main():
     listener = SessionListener(lambda: config.get('led_off_shutdown', False), shutdown_off, log)
     root = tk.Tk()
     root.title('Controle LED · PC')
-    from interface import LedPaletteWindow, setup_theme, build_panel, build_menu
+    from interface import LedPaletteWindow, scrolling_text, setup_theme, build_panel, build_menu
     setup_theme(root)
     frame = ttk.Frame(root, padding=18)
     frame.pack(fill='both', expand=True)
@@ -182,7 +220,7 @@ def main():
     from types import SimpleNamespace
     from effects import (EFFECTS, PER_LED_EFFECTS, REACTIVE_EFFECTS, compatible_destinations,
                          effect_destinations, memory_effect_available, route_destinations,
-                         software_board_effect, speed_percent, tuya_scene)
+                         speed_percent, tuya_scene)
 
     # Seleção salva por aba: cor, branco ou efeito, com brilho e velocidade.
     last = config.get('last') or {}
@@ -190,9 +228,14 @@ def main():
                'brightness': last.get('brightness', 50), 'temperature': last.get('temperature', 500),
                'effect': 'breathing', 'speed': 50, 'white': 0, 'ram_usage': False}
     selections = {key: dict(default, **(config.get('selections') or {}).get(key, {}))
-                  for key in ('all', 'strip', 'board', 'ram')}
+                  for key in ('all', 'strip', 'board', 'ram', 'other')}
     sources = ReactiveInputs()
-    state = {'api': Tuya(config), 'pc': PcLighting(launcher=openrgb_launcher, inputs=sources.samples), 'busy': False,
+
+    def make_api():
+        key = profile_key(config)
+        return Tuya(config, on_profile=lambda p: results.put(('tuya_profile', {'key': key, 'profile': p}, None)))
+
+    state = {'api': make_api(), 'present': None, 'pc': PcLighting(launcher=openrgb_launcher, inputs=sources.samples), 'busy': False,
              'loading': False, 'detecting_ram': False}
     # Memórias: ordem dos pentes e o estado de cada um (cor/efeito ou desligado).
     state['pc'].ram.order = list(config.get('ram_order') or [])
@@ -207,6 +250,7 @@ def main():
         pc_sync=tk.BooleanVar(value=config.get('pc_sync', False)),
         power=tk.StringVar(value='Fita: estado não consultado'),
         warning_short=tk.StringVar(value=''),
+        parts=tk.StringVar(value=''),  # partes do PC com aba própria
         source_status=tk.StringVar(value=''),
         sticks=tk.StringVar(value=config.get('ram_selected') or '1234'),
         detected_sticks=tk.IntVar(value=0),
@@ -217,17 +261,38 @@ def main():
     status, power = v.status, v.power
     SEL_KEYS = ('mode', 'colour', 'brightness', 'temperature', 'effect', 'speed', 'white', 'ram_usage')
 
+    def part_ready(part):
+        if part == 'strip':
+            return tuya_ready()
+        return bool(config.get('pc_sync')) and (part != 'other' or bool(config.get('other_sync')))
+
+    def seen_parts():
+        # Configurações antigas não têm a lista; a ordem salva prova que há memórias.
+        return config.get('seen_parts') or (['ram'] if config.get('ram_order') else [])
+
+    def part_exists(part):
+        # Até o OpenRGB responder, vale o que já foi visto neste PC (se houver registro).
+        present = state['present'] or set(config.get('seen_parts') or ())
+        return part == 'strip' or not part_missing(part, present, seen_parts())
+
+    def sync_parts():
+        shown = ','.join(p for p in ('board', 'ram', 'other') if part_ready(p) and part_exists(p))
+        if shown != v.parts.get():
+            v.parts.set(shown)
+            loading, state['loading'] = state['loading'], True  # detectar não envia nada aos LEDs
+            ensure_effect_targets()
+            state['loading'] = loading
+
     def ensure_effect_targets():
         if v.target.get() != 'all' or v.mode.get() != 'effect':
             return
         effect = v.effect.get()
-        if effect_destinations(effect, v.effect_targets.get()):
+        if any(part_exists(part) for part in effect_destinations(effect, v.effect_targets.get())):
             return
         # Ao trocar de uma cena da fita para um efeito exclusivo do PC, já
         # deixa Memórias + Placa-mãe prontos para o primeiro caso do Geral.
         ready = [part for part in compatible_destinations(effect)
-                 if (part == 'strip' and tuya_ready()) or
-                    (part != 'strip' and config.get('pc_sync'))]
+                 if part_ready(part) and part_exists(part)]
         allowed = compatible_destinations(effect)
         v.effect_targets.set(','.join(ready or allowed[:1]))
 
@@ -273,14 +338,15 @@ def main():
         status.set('Enviando comando…')
         tasks.put((func, callback))
 
-    PARTS = {'all': ('strip', 'board', 'ram'), 'strip': ('strip',),
-             'board': ('board',), 'ram': ('ram',)}
-    PC_TYPES = {'board': 0, 'ram': 1}
-    NAMES = {'strip': 'fita', 'board': 'placa-mãe', 'ram': 'memórias'}
+    PARTS = {'all': ('strip', 'board', 'ram', 'other'), 'strip': ('strip',),
+             'board': ('board',), 'ram': ('ram',), 'other': ('other',)}
+    PC_TYPES = {'board': 0, 'other': OTHER}
+    NAMES = {'strip': 'fita', 'board': 'placa-mãe', 'ram': 'memórias', 'other': 'outros dispositivos'}
 
     def active_parts(target):
+        # No Geral, hardware que este PC nunca teve fica de fora em vez de dar erro.
         return [part for part in PARTS[target]
-                if (part == 'strip' and tuya_ready()) or (part != 'strip' and config.get('pc_sync'))]
+                if part_ready(part) and (target != 'all' or part_exists(part))]
 
     def route_parts(parts, sel, target):
         if target != 'all':
@@ -315,13 +381,16 @@ def main():
         if 'strip' in parts:
             cmds = ([command('switch_led', power_on)] if power_on is not None
                     else tuya_commands(sel_for('strip')))
-            steps.append(('fita', lambda c=cmds: state['api'].send(c)))
-        if 'board' in parts:
+            steps.append(('fita', lambda c=cmds: state['api'].send_light(c)))
+        for part in ('board', 'other'):
+            if part not in parts:
+                continue
+            types = (PC_TYPES[part],)
             if power_on is False:
-                steps.append((NAMES['board'], lambda: state['pc'].off((0,))))
+                steps.append((NAMES[part], lambda k=types: state['pc'].off(k)))
             else:
-                sel = dict(sel_for('board'))
-                steps.append((NAMES['board'], lambda s=sel: state['pc'].apply_selection(s, (0,))))
+                sel = dict(sel_for(part))
+                steps.append((NAMES[part], lambda s=sel, k=types: state['pc'].apply_selection(s, k)))
         if 'ram' in parts:
             # Na aba Memórias, só os pentes escolhidos; nas outras, todos.
             sel = ram_selection(sel_for('ram'))
@@ -336,8 +405,10 @@ def main():
             done, errors = [], []
             for name, step in steps:
                 try:
+                    state['pc'].skipped = []
                     step()
-                    done.append(name)
+                    skipped = state['pc'].skipped
+                    done.append(name + (f" (sem suporte: {', '.join(skipped)})" if skipped else ''))
                 except Exception as exc:
                     errors.append(f'{name}: {exc}')
             if errors and not done:
@@ -380,6 +451,17 @@ def main():
         if detected:
             sync_stick_on()
 
+    def update_presence(present):
+        state['present'] = present
+        seen = set(seen_parts())
+        if present and not present <= seen:
+            config['seen_parts'] = sorted(seen | present)
+            try:
+                save_config(config)
+            except OSError:
+                pass
+        sync_parts()
+
     def detect_ram():
         if v.pc_sync.get() and not state['detecting_ram']:
             state['detecting_ram'] = True
@@ -387,9 +469,10 @@ def main():
             def probe():
                 try:
                     detected = len(state['pc'].ram.addresses(refresh=True, launch=False))
+                    present = state['pc'].present()
                 except RuntimeError:
-                    detected = 0
-                results.put(('ram_detection', detected, None))
+                    detected, present = 0, None
+                results.put(('ram_detection', (detected, present), None))
 
             threading.Thread(target=probe, daemon=True).start()
         root.after(4000, detect_ram)
@@ -449,7 +532,16 @@ def main():
                     continue
                 if cb == 'ram_detection':
                     state['detecting_ram'] = False
-                    update_ram_detection(value)
+                    update_ram_detection(value[0])
+                    update_presence(value[1])
+                    continue
+                if cb == 'tuya_profile':
+                    if value['key'] == profile_key(config):
+                        config['tuya_profile'] = value
+                        try:
+                            save_config(config)
+                        except OSError:
+                            pass
                     continue
                 if cb == 'quit':
                     quit_app()
@@ -464,7 +556,7 @@ def main():
                     state['flyout'].toggle()
                     continue
                 if cb == 'live':
-                    live_done(error)
+                    live_done(value, error)
                     continue
                 if cb == 'removed':
                     state['fixing'] = False
@@ -544,7 +636,7 @@ def main():
             return nothing_to_control()
         if target == 'all':
             # Destinos fora da escolha conservam inclusive a seleção salva.
-            destinations = parts if sel.get('mode') == 'effect' else ('strip', 'board', 'ram')
+            destinations = parts if sel.get('mode') == 'effect' else PARTS['all']
             for part in destinations:
                 selections[part] = dict(sel)
             paint_icon(sel)
@@ -570,8 +662,7 @@ def main():
             if job is None:
                 continue
             try:
-                job()
-                results.put(('live', None, None))
+                results.put(('live', job(), None))
             except Exception as exc:
                 results.put(('live', None, str(exc)))
 
@@ -597,22 +688,18 @@ def main():
         if target == 'all':
             for part in parts:
                 selections[part] = dict(sel)
-        steps = []
-        if 'board' in parts:
-            steps.append(lambda s=sel: state['pc'].apply_selection(s, (0,)))
-        if 'ram' in parts:
-            steps.append(lambda s=ram_selection(sel), p=positions: state['pc'].apply_selection(s, (1,), p))
-
-        def job():
-            for step in steps:
-                step()
-        live['pending'] = job  # só o pedido mais recente importa
+        # Mesmo trabalho do Aplicar: a falha de uma parte não impede as outras.
+        live['pending'] = make_job(parts, lambda part: sel, positions=positions)  # só o mais recente importa
         live['event'].set()
 
-    def live_done(error):
+    def live_done(result, error):
         if error:
-            status.set('Placa-mãe/memórias: ' + error)
+            status.set('LEDs do PC: ' + error)
             return
+        done, errors = result
+        notes = errors + [name for name in done if 'sem suporte' in name]
+        if notes:
+            status.set('Aviso: ' + ' '.join(notes))
         if live['timer'] is None and live['pending'] is None:
             if v.target.get() == 'all':
                 paint_icon(selections['all'])
@@ -810,7 +897,7 @@ def main():
     def run_routine(r):
         if r['action'] == 'apply':
             sel = dict(r['selection'])
-            for key in ('all', 'strip', 'board', 'ram'):
+            for key in selections:
                 selections[key] = dict(sel)
             load_selection()
             remember()
@@ -884,8 +971,7 @@ def main():
                 v.mode.set('colour')
         open_picker(v.colour.get(), chosen)
 
-    def loaded(items):
-        values = {item['code']: item['value'] for item in items}
+    def loaded(values):
         if 'switch_led' in values:
             power.set('Fita: ligada' if values['switch_led'] else 'Fita: desligada')
         sel = selections['strip']
@@ -893,9 +979,7 @@ def main():
         if current in ('white', 'colour'):
             sel['mode'] = current
         if current == 'colour':
-            c = values.get('colour_data_v2', {})
-            if isinstance(c, str):
-                c = json.loads(c) if c else {}
+            c = values.get('colour_data_v2')
             if c:
                 sel['brightness'] = max(1, round(c['v']/10))
                 rgb = colorsys.hsv_to_rgb(c['h']/360, c['s']/1000, 1)
@@ -908,7 +992,7 @@ def main():
 
     def refresh():
         api = state['api']
-        submit(lambda: api.request('GET', 'status'), loaded, needs_tuya=True)
+        submit(api.read_light, loaded, needs_tuya=True)
 
     def settings():
         win = tk.Toplevel(root)
@@ -918,24 +1002,42 @@ def main():
         win.grab_set()
         box = ttk.Frame(win, padding=18)
         box.pack()
-        ttk.Label(box, text='Use as chaves do projeto vinculado à fita.\nRegião: Western America.', justify='left').pack(anchor='w', pady=(0, 12))
+        ttk.Label(box, text='Use as chaves e o data center do projeto vinculado à fita.', justify='left').pack(anchor='w', pady=(0, 12))
         entries = {}
         for key, label in [('client_id', 'Access ID / Client ID'), ('secret', 'Access Secret'), ('device_id', 'Device ID')]:
             ttk.Label(box, text=label).pack(anchor='w')
             var = tk.StringVar(value=config[key])
             ttk.Entry(box, textvariable=var, width=43, show='*' if key == 'secret' else '').pack(pady=(2, 9))
             entries[key] = var
-        ttk.Separator(box).pack(fill='x', pady=10)
+        ttk.Label(box, text='Data center do projeto').pack(anchor='w')
+        region_names = {name: key for key, name, _ in REGIONS}
+        region = tk.StringVar(value=next(n for n, key in region_names.items() if key == region_of(config)))
+        ttk.Combobox(box, textvariable=region, values=list(region_names), state='readonly').pack(
+            fill='x', pady=(2, 9))
+        ttk.Separator(box).pack(fill='x', pady=6)
         auto = tk.BooleanVar(value=startup_enabled())
         led_start = tk.BooleanVar(value=config.get('led_on_start', False))
         led_stop = tk.BooleanVar(value=config.get('led_off_shutdown', False))
         ttk.Checkbutton(box, text='Iniciar aplicativo com o Windows', variable=auto).pack(anchor='w')
         ttk.Checkbutton(box, text='Ligar LEDs ao iniciar com o Windows', variable=led_start).pack(anchor='w')
         ttk.Checkbutton(box, text='Desligar LEDs ao desligar/reiniciar o PC', variable=led_stop).pack(anchor='w')
-        ttk.Separator(box).pack(fill='x', pady=10)
+        ttk.Separator(box).pack(fill='x', pady=6)
         pc_sync = tk.BooleanVar(value=v.pc_sync.get())
         ttk.Checkbutton(box, text='Sincronizar placa-mãe e memórias (OpenRGB)', variable=pc_sync).pack(anchor='w')
-        pc_info = tk.StringVar(value='Requer o OpenRGB aberto com o servidor SDK ativo.')
+        other_sync = tk.BooleanVar(value=config.get('other_sync', False))
+        ttk.Checkbutton(box, text='Incluir placa de vídeo, teclado, mouse e outros', variable=other_sync).pack(
+            anchor='w')
+        openrgb_path = tk.StringVar(value=config.get('openrgb_path') or '')
+        located = find_openrgb(openrgb_path.get())
+        pc_info = tk.StringVar(value='Requer o OpenRGB aberto com o servidor SDK ativo.' if located else
+                               'OpenRGB não encontrado neste PC. Instale-o ou indique onde está.')
+
+        def locate():
+            chosen = filedialog.askopenfilename(parent=win, title='Localizar o OpenRGB',
+                                                filetypes=[('OpenRGB', 'OpenRGB.exe'), ('Programas', '*.exe')])
+            if chosen:
+                openrgb_path.set(chosen)
+                pc_info.set('OpenRGB: ' + chosen + '\nSalve para usar este caminho.')
         found = queue.Queue()
 
         def verify_pc():
@@ -944,10 +1046,11 @@ def main():
                 return
             verify_button.state(['disabled'])
             pc_info.set('Procurando dispositivos novos… (até 10 segundos)')
+            include_other = other_sync.get()
 
             def run():
                 try:
-                    found.put(describe_devices(state['pc'].scan()))
+                    found.put(describe_devices(state['pc'].scan(), include_other))
                 except Exception as exc:
                     found.put(str(exc))
             threading.Thread(target=run, daemon=True).start()
@@ -963,9 +1066,13 @@ def main():
                 return
             pc_info.set(text)
             verify_button.state(['!disabled'])
-        verify_button = ttk.Button(box, text='Verificar dispositivos', command=verify_pc)
-        verify_button.pack(fill='x', pady=(6, 0))
-        ttk.Label(box, textvariable=pc_info, wraplength=320, justify='left').pack(anchor='w', pady=(4, 0))
+        pc_buttons = ttk.Frame(box)
+        pc_buttons.pack(fill='x', pady=(6, 0))
+        verify_button = ttk.Button(pc_buttons, text='Verificar dispositivos', command=verify_pc)
+        verify_button.pack(side='left', expand=True, fill='x', padx=(0, 4))
+        ttk.Button(pc_buttons, text='Localizar OpenRGB…', command=locate).pack(
+            side='left', expand=True, fill='x', padx=(4, 0))
+        scrolling_text(box, pc_info).pack(fill='x', pady=(4, 0))
         ttk.Label(box, text='Inicia após entrar na sua conta, na bandeja.\nDesligamento requer app aberto e internet.\nFechar a janela mantém o app ativo; Sair encerra.',
                   wraplength=320).pack(anchor='w', pady=8)
         def save():
@@ -978,7 +1085,9 @@ def main():
                 messagebox.showerror('Configuração', 'Preencha os três campos da Tuya.', parent=win)
                 return
             new.update(led_on_start=led_start.get(), led_off_shutdown=led_stop.get(),
-                       pc_sync=pc_sync.get())
+                       pc_sync=pc_sync.get(), other_sync=other_sync.get(),
+                       region=region_names[region.get()], openrgb_path=openrgb_path.get(),
+                       tuya_profile=None)  # relê o que o controlador aceita
             previous_startup = startup_enabled()
             try:
                 set_startup(auto.get())
@@ -990,9 +1099,12 @@ def main():
                     pass
                 messagebox.showerror('Configuração', 'Não foi possível salvar. Confira as permissões do Windows.', parent=win)
                 return
+            other_changed = bool(config.get('other_sync')) != new['other_sync']
             config.update(new)
-            state['api'] = Tuya(config)
+            state['api'] = make_api()
             win.destroy()
+            if other_changed:
+                other_sync_changed()
             if v.pc_sync.get() != new['pc_sync']:
                 v.pc_sync.set(new['pc_sync'])
             if tuya_ready():
@@ -1002,8 +1114,20 @@ def main():
         ttk.Button(box, text='Salvar e testar conexão', command=save).pack(fill='x')
         ttk.Label(box, text='As chaves ficam em um arquivo local no seu perfil.').pack(pady=(10, 0))
 
+    def other_sync_changed():
+        on = config['other_sync']
+        chosen = set(v.effect_targets.get().split(',')) - {'other'} | ({'other'} if on else set())
+        state['loading'] = True  # marcar a opção não troca a cor de nada
+        v.effect_targets.set(','.join(effect_destinations('static', chosen)))
+        state['loading'] = False
+        if not on:
+            state['pc'].other.clear()
+        sync_parts()
+        ensure_effect_targets()
+
     def pc_sync_changed(*_):
         config['pc_sync'] = v.pc_sync.get()
+        sync_parts()
         if not config['pc_sync']:
             v.detected_sticks.set(0)
         try:
@@ -1080,6 +1204,7 @@ def main():
         save_ram_state()
         status.set('Ordem dos pentes salva.')
 
+    sync_parts()
     panel = build_panel(frame, v, pick, apply, set_power, EFFECTS,
                         lambda: results.put(('fix', None, None)),
                         SimpleNamespace(preview=ram_preview, board_preview=board_preview,
@@ -1142,9 +1267,10 @@ def main():
         selected = None
         if config.get('pc_sync'):
             active = reactive_effects(state['pc'].ram.snapshot().values())
-            board = state['pc'].board.selection()
-            if board is not None and effect_of(board) in REACTIVE_EFFECTS:
-                active.add(effect_of(board))
+            for animator in (state['pc'].board, state['pc'].other):
+                running = animator.selection()
+                if running is not None and effect_of(running) in REACTIVE_EFFECTS:
+                    active.add(effect_of(running))
             if root.state() == 'normal' and v.target.get() in ('all', 'ram'):
                 target = v.target.get()
                 selected = effect_of(selections[target])
@@ -1186,14 +1312,15 @@ def main():
             set_power(on, target, positions)
 
     def flyout_subtitle(target):
-        if target in ('board', 'ram'):
-            return 'Placa-mãe · OpenRGB' if target == 'board' else 'Memórias · OpenRGB'
+        pc_names = {'board': 'Placa-mãe', 'ram': 'Memórias', 'other': 'Outros dispositivos'}
+        if target in pc_names:
+            return pc_names[target] + ' · OpenRGB'
         profile = state['profile_label']
         return power.get() + (' · Perfil: ' + profile if target == 'all' and profile else '')
 
     flyout = TrayFlyout(root, SimpleNamespace(
         selection=lambda target: dict(selections[target]),
-        targets=lambda: [key for key in PARTS if key == 'all' or active_parts(key)],
+        targets=lambda: [key for key in PARTS if key == 'all' or (active_parts(key) and part_exists(key))],
         sticks=v.sticks, stick_count=v.stick_count, detected_sticks=v.detected_sticks,
         quick=quick_apply, pick_colour=flyout_pick, power=flyout_power, edit_leds=flyout_edit_leds,
         open_main=flyout_show, open_auto=open_automation, open_conflicts=open_conflicts,
@@ -1227,9 +1354,12 @@ def main():
             ram.restore(config['ram_sticks'])
             sync_stick_on()
         root.after(2000, restore_sticks)
-    if config.get('pc_sync') and software_board_effect(effect_of(selections['board'])):
-        # Efeitos por software não permanecem na placa quando o app é fechado.
+    if config.get('pc_sync') and effect_of(selections['board']) != 'static':
+        # Efeitos por software não permanecem na placa quando o app é fechado; os que o
+        # hardware executa sozinho são ignorados pelo animador.
         root.after(2200, lambda: state['pc'].board.restore(dict(selections['board'])))
+    if part_ready('other') and effect_of(selections['other']) != 'static':
+        root.after(2200, lambda: state['pc'].other.restore(dict(selections['other'])))
     if not ready:
         root.after(200, settings)
     if startup_launch and ready:
