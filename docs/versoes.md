@@ -2,6 +2,15 @@
 
 O [guia completo](guia-completo.md) apresenta o catálogo dos 37 efeitos, compatibilidade por destino, controles, exemplos de uso e limitações da versão atual.
 
+## 24/12/2026 — Controle pelo celular
+
+- **Opções → Controlar pelo celular…** mostra um QR Code. O celular, no mesmo Wi-Fi, abre a tela no navegador, sem instalar nada.
+- A tela traz um desenho das peças, destino (Tudo, Fita, Placa-mãe, Memórias, Outros), cor, branco, efeitos, velocidade, brilho e energia. Em **Tudo**, mudar o brilho conserva a cor de cada peça.
+- Vem desligado e só aceita quem escaneou o código. **Desconectar todos os celulares** invalida os códigos anteriores.
+- Erros aparecem no celular, sem abrir janelas no PC.
+
+**Validação:** testes automatizados do servidor e dos comandos, e a tela usada em um navegador com tamanho de celular, com PC e controlador Tuya simulados. O acesso por um celular de verdade, o aviso do Firewall do Windows e o Tailscale ainda precisam de teste.
+
 ## 23/12/2026 — Funciona em outros PCs e controladores
 
 - **Região Tuya:** os sete data centers podem ser escolhidos em **Opções → Configurações**. Configurações antigas continuam em Western America.

@@ -26,6 +26,7 @@ Consulte o [guia completo de recursos e efeitos](docs/guia-completo.md) e o [his
 - Ligar e desligar sem trocar a cor atual.
 - Escolher cores RGB e ajustar brilho.
 - Ajustar branco quente/frio em fitas e controladores RGBCCT compatíveis.
+- Controlar cor, branco, efeito, brilho e energia pelo celular, com um QR Code e sem instalar nada.
 - Manter o aplicativo na bandeja ao fechar a janela.
 - Iniciar automaticamente após entrar na conta do Windows.
 - Opcionalmente ligar os LEDs na inicialização automática.
@@ -111,6 +112,16 @@ O SDK Aura do Armoury Crate não lista dispositivos nas versões atuais, por iss
 
 O brilho é aplicado escurecendo a cor, e o modo Branco vira um tom quente/frio aproximado. Sem credenciais Tuya, o app funciona só com os LEDs do PC. Se a fita ou o OpenRGB falhar, o outro ainda recebe o comando e o rodapé mostra o aviso. A última seleção é lembrada e restaurada no PC ao iniciar com o Windows.
 
+## Controlar pelo celular
+
+1. No PC, abra **Opções → Controlar pelo celular…** (ou o mesmo item no menu da bandeja) e ligue **Permitir controle pelo celular**.
+2. Se o Windows perguntar, permita o acesso em **redes privadas**.
+3. Com o celular no mesmo Wi-Fi, aponte a câmera para o QR Code. A tela abre no navegador; se quiser, adicione-a à tela inicial.
+
+O PC precisa estar ligado e com o app aberto. O recurso vem desligado. Quem tem o QR Code controla os LEDs, então não compartilhe fotos dele; **Desconectar todos os celulares** invalida os códigos anteriores. As chaves da Tuya nunca são enviadas ao celular. A conexão é HTTP, sem criptografia: use apenas em redes em que você confia.
+
+Se o PC tem mais de uma rede, escolha o endereço na mesma janela. Com o [Tailscale](https://tailscale.com/) no PC e no celular, escolha o endereço **Tailscale** para tentar o acesso fora de casa (ainda não testado).
+
 ## Iniciar com o Windows e desligar os LEDs com o PC
 
 Em **Opções → Configurações**, as opções são independentes:
@@ -147,6 +158,7 @@ Não publique credenciais, tokens, seu arquivo `config.json` ou prints que mostr
 | Falha após um período funcionando | Validade, cotas e condições do serviço IoT Core no painel Tuya |
 | Não inicia com o Windows | Caminho do EXE, opção salva e bloqueios nas configurações de inicialização do Windows |
 | LEDs não desligam com o PC | App aberto, opção marcada, internet disponível e registro em `eventos.log` |
+| O celular não abre a tela | Mesmo Wi-Fi (não a rede de convidados), app aberto no PC, rede do Windows marcada como **Privada** e permissão do ControleLED no Firewall. Se houver VPN, escolha outro endereço na janela do QR Code |
 | App já aberto | Procure o ícone na área de ícones ocultos, perto do relógio |
 | Fans/cooler ARGB não mudam de cor | O app só alcança o que está ligado no conector ARGB da placa-mãe. Fans ligados no hub/controladora do gabinete seguem o botão do gabinete; ligue-os no header ARGB (com um divisor 3 pinos 5 V, se preciso) ou ponha o hub em modo sincronizado com a placa. Depois clique em **Verificar dispositivos** |
 

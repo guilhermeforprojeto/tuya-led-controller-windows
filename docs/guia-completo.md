@@ -130,6 +130,12 @@ Fechar a janela mantém o aplicativo na bandeja. **Sair** encerra o aplicativo. 
 
 Headers que reportam zero LEDs não recebem a saída por software. Se o OpenRGB ainda não enumerar memórias salvas durante a recuperação, o cliente pode solicitar uma nova detecção e atualizar os índices dos dispositivos.
 
+## Controle pelo celular
+
+Os comandos do celular seguem as mesmas regras de compatibilidade da janela: cada grupo de efeitos informa as peças que ele não muda. Em **Tudo**, só o que foi mexido é alterado em cada peça. Nas memórias, o comando vale para todos os pentes; o ajuste pente por pente continua na janela do PC.
+
+O app escuta só no endereço mostrado, na porta 8765 (ou uma das quatro seguintes, se ela estiver ocupada). Se o endereço do PC mudar, escaneie o código de novo.
+
 ## Rotinas, perfis e inicialização
 
 - **Rotinas:** horário, dias da semana e ação de aplicar seleção, ligar ou desligar. O computador e o aplicativo precisam estar ativos no horário.

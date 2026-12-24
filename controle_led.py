@@ -151,12 +151,13 @@ def main():
                            alerts as conflict_alerts, stoppable)
     from dialogs import ConflictsWindow, AutomationWindow
     from flyout import TrayFlyout, tray_icon_class
-    from dialogs import StickOrderWindow
+    from dialogs import PhoneWindow, StickOrderWindow
     from fx import LEDS_PER_STICK, effect_of, led_hex, reactive_effects
     from pc_rgb import stick_colours
     from reactive_inputs import ReactiveInputs
     from colour_picker import ColourPicker
     from palettes import remember as remember_colour
+    from phone import PhoneControl
     from automation import due_routines, pick_profile, ProfileSwitcher
     from winproc import process_names, foreground_process, windowed_apps
     from datetime import datetime
@@ -337,6 +338,8 @@ def main():
 
     def submit(func, callback=None, needs_tuya=False):
         if state['busy']:
+            if state.get('phone_busy'):  # o celular está enviando: o clique no PC espera a vez
+                tray_actions.append(lambda: submit(func, callback, needs_tuya))
             return
         if not tuya_ready() and (needs_tuya or not config.get('pc_sync')):
             settings()
@@ -541,6 +544,14 @@ def main():
         except OSError:
             pass
 
+    def show_error(error):
+        if not state.get('error_open'):
+            state['error_open'] = True
+            try:
+                messagebox.showerror('Controle LED', error, parent=root)
+            finally:
+                state['error_open'] = False
+
     def poll():
         try:
             while True:
@@ -578,6 +589,12 @@ def main():
                 if cb == 'flyout':
                     state['flyout'].toggle()
                     continue
+                if cb == 'phone':
+                    state['phone'].deliver(value)
+                    continue
+                if cb == 'phone_window':
+                    open_phone()
+                    continue
                 if cb == 'live':
                     live_done(value, error)
                     continue
@@ -611,7 +628,7 @@ def main():
                 state['busy'] = False
                 if error:
                     status.set(error)
-                    messagebox.showerror('Controle LED', error, parent=root)
+                    root.after(1, show_error, error)  # fora daqui: o aviso aberto não para a fila
                 else:
                     status.set('Comando aceito.' if cb is None else 'Estado atualizado.')
                     if cb:
@@ -620,6 +637,7 @@ def main():
             pass
         while tray_actions and not state['busy']:
             tray_actions.popleft()()
+        state['phone'].flush()
         root.after(100, poll)
 
     def nothing_to_control():
@@ -763,6 +781,83 @@ def main():
             report(result)
         submit(make_job(parts, lambda part: sel, positions=positions), done)
         state['flyout'].refresh()
+
+    # ---- Celular: o servidor entrega os comandos aqui, na thread da interface.
+    def phone_is_on(part):
+        if part == 'strip':
+            return {'Fita: ligada': True, 'Fita: desligada': False}.get(power.get())
+        if part == 'ram':
+            return '1' in v.stick_on.get()
+        return part not in (config.get('parts_off') or ())
+
+    def phone_start(job, callback):
+        state['busy'] = state['phone_busy'] = True
+        getattr(job, 'accepted', lambda: None)()
+        status.set('Enviando comando do celular…')
+
+        def finished(value):
+            state['phone_busy'] = False
+            callback(value)
+        tasks.put((job, finished))
+
+    def phone_changed(target):
+        remember()
+        if target == 'all' or v.target.get() in ('all', target):
+            loading, state['loading'] = state['loading'], True  # a tela só acompanha, sem reenviar
+            load_selection()
+            state['loading'] = loading
+        if target == 'all':
+            paint_icon(selections['all'])
+        state['flyout'].refresh()
+
+    def phone_report(result, on):
+        if 'fita' in result[0]:
+            power.set('Fita: ligada' if on else 'Fita: desligada')
+        if result[0]:
+            report(result)
+        else:
+            status.set('Celular: ' + ' '.join(result[1]))
+        state['flyout'].refresh()
+
+    def phone_read_strip():
+        if not tuya_ready():
+            return
+        api = state['api']
+
+        def read():
+            try:
+                return api.read_light()
+            except Exception as exc:
+                log('Celular: estado da fita não lido: ' + str(exc))
+        phone_start(read, lambda values: loaded(values) if values else None)
+
+    def phone_save():
+        try:
+            save_config(config)
+        except OSError as exc:
+            log('Celular: configuração não salva: ' + str(exc))
+
+    state['phone'] = PhoneControl(SimpleNamespace(
+        config=config, save=phone_save, selections=selections, busy=lambda: state['busy'], start=phone_start,
+        active_parts=active_parts, is_on=phone_is_on, ram_sticks=v.detected_sticks.get, make_job=make_job,
+        changed=phone_changed, report=phone_report, read_strip=phone_read_strip, log=log,
+        post=lambda entry: results.put(('phone', entry, None))))
+    state['phone_win'] = None
+
+    def phone_tick():
+        try:
+            state['phone'].tick()
+        except Exception as exc:
+            log('Celular: ' + str(exc))
+        root.after(500, phone_tick)
+
+    def open_phone():
+        show()
+        win = state['phone_win']
+        if win and win.win.winfo_exists():
+            win.win.lift()
+        else:
+            state['phone_win'] = PhoneWindow(root, state['phone'])
 
     # Conflitos: outros programas que trocam as cores da placa e das memórias.
     state['conflicts'] = []
@@ -1245,6 +1340,7 @@ def main():
 
     def quit_app():
         listener.stop()
+        state['phone'].stop()
         sources.set_active(set())
         state['pc'].close()
         icon.stop()
@@ -1252,7 +1348,8 @@ def main():
         root.destroy()
 
     build_menu(root, settings, refresh, root.withdraw, quit_app,
-               [('Rotinas e perfis por jogo/app…', open_automation),
+               [('Controlar pelo celular…', open_phone),
+                ('Rotinas e perfis por jogo/app…', open_automation),
                 ('Programas que interferem nos LEDs…', open_conflicts)])
 
     def live_art(sel, t=None):
@@ -1357,6 +1454,7 @@ def main():
     icon = IconClass('ControleLED', draw_icon(size=64, **icon_for(selections['all'])),
                         'Controle LED · PC', menu=pystray.Menu(
         pystray.MenuItem('Abrir painel', lambda *_: results.put(('flyout', None, None)), default=True),
+        pystray.MenuItem('Controlar pelo celular…', lambda *_: results.put(('phone_window', None, None))),
         pystray.MenuItem('Sair', lambda *_: results.put(('quit', None, None)))))
     threading.Thread(target=icon.run, daemon=True).start()
     root.protocol('WM_DELETE_WINDOW', root.withdraw)
@@ -1372,6 +1470,8 @@ def main():
     root.after(500, animation_tick)
     root.after(500, update_sources)
     root.after(300, detect_ram)
+    state['phone'].sync()
+    root.after(1000, phone_tick)
     if config.get('pc_sync') and config.get('ram_sticks'):
         # Efeitos das memórias são animados pelo app: retoma o estado salvo de cada pente.
         def restore_sticks():

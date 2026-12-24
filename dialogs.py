@@ -8,6 +8,8 @@ from tkinter import ttk
 from automation import (ACTIONS, WHEN, DAY_NAMES, describe_days, describe_selection,
                         new_id, valid_time)
 from conflicts import KNOWN_NAMES, alerts
+from phone import addresses, describe, qr_image
+from PIL import ImageTk
 from interface import (BG, SURFACE, SURFACE_2, SURFACE_3, TEXT, TEXT_2, MUTED, ACCENT, ACCENT_HOVER, ACCENT_SOFT,
                        ACCENT_TEXT, WARN, WARN_BG, FONT, CHIP_R, RoundBox, PillButton,
                        Switch, ChipGrid, _Canvas, mix)
@@ -96,6 +98,76 @@ def _window(root, title, size):
     win.minsize(520, 420)
     win.transient(root)
     return win
+
+
+class PhoneWindow:
+    """Liga o controle pelo celular e mostra o QR Code para entrar."""
+    QR = 264
+
+    def __init__(self, root, control):
+        self.control, self.shown, self.image = control, None, None
+        self.win = _window(root, 'Controlar pelo celular', '400x620')
+        self.win.minsize(380, 420)
+        box = tk.Frame(self.win, bg=BG, padx=20, pady=18)
+        box.pack(fill='both', expand=True)
+        _label(box, 'Controlar pelo celular', size=15, bold=True).pack(anchor='w')
+        _label(box, 'O celular precisa estar no mesmo Wi-Fi deste PC, com o app aberto aqui. '
+               'Não é preciso instalar nada.', fg=MUTED, wraplength=350).pack(anchor='w', pady=(4, 10))
+        self.enabled = tk.BooleanVar(value=bool(control.app.config.get('phone_on')))
+        Switch(box, self.enabled, 'Permitir controle pelo celular').pack(fill='x')
+        self.enabled.trace_add('write', lambda *_: self._apply(control.set_enabled, self.enabled.get()))
+        self.message = tk.StringVar()
+        self.warning = _label(box, textvariable=self.message, fg=WARN, wraplength=350)
+        self.body = tk.Frame(box, bg=BG)
+        # O QR fica sempre preto no branco: leitores falham com cores invertidas.
+        self.qr = tk.Label(self.body, bg='#ffffff', bd=0)
+        self.qr.pack(pady=(12, 8))
+        self.seen = tk.StringVar()
+        _label(self.body, textvariable=self.seen, fg=TEXT_2, wraplength=350).pack()
+        _label(self.body, 'Aponte a câmera do celular para o código. Quem escanear controla os LEDs: '
+               'não compartilhe fotos dele.', fg=MUTED, wraplength=350).pack(anchor='w', pady=(8, 8))
+        self.auto = 'Automático (rede principal)'
+        self.hosts = {self.auto: '', **{describe(ip): ip for ip in addresses()}}
+        fixed = control.app.config.get('phone_host') or ''
+        if fixed and fixed not in self.hosts.values():
+            self.hosts[describe(fixed)] = fixed
+        self.host = tk.StringVar(value=next(n for n, ip in self.hosts.items() if ip == fixed))
+        _label(self.body, 'Endereço', fg=TEXT_2).pack(anchor='w')
+        chooser = ttk.Combobox(self.body, textvariable=self.host, values=list(self.hosts), state='readonly')
+        chooser.pack(fill='x', pady=(2, 10))
+        chooser.bind('<<ComboboxSelected>>', lambda _: self._apply(control.set_host, self.hosts[self.host.get()]))
+        PillButton(self.body, 'Desconectar todos os celulares',
+                   lambda: self._apply(control.disconnect_all), height=40).pack(fill='x')
+        self._refresh()
+
+    def _apply(self, action, *values):
+        action(*values)
+        self._show()
+
+    def _show(self):
+        url, problem = self.control.url(), self.control.problem
+        if (url, problem) == self.shown:
+            return
+        self.shown = (url, problem)
+        self.message.set(problem)
+        self.warning.pack_forget()
+        self.body.pack_forget()
+        if problem:
+            self.warning.pack(anchor='w', pady=(10, 0))
+        if self.enabled.get():
+            self.body.pack(fill='both', expand=True)
+        self.image = ImageTk.PhotoImage(qr_image(url, self.QR), master=self.win) if url else ''
+        self.qr.configure(image=self.image)
+
+    def _refresh(self):
+        if not self.win.winfo_exists():
+            return
+        self._show()
+        server = self.control.server
+        ago = time.time() - server.last_seen if server and server.last_seen else None
+        self.seen.set('' if server is None else 'Aguardando o celular escanear.' if ago is None
+                      else 'Celular conectado.' if ago < 15 else 'Nenhum celular com a tela aberta agora.')
+        self.win.after(1000, self._refresh)
 
 
 class StickOrderWindow:
