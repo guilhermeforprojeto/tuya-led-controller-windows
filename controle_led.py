@@ -1,6 +1,5 @@
 """Controle pessoal de fita Tuya RGB+CCT para Windows."""
 import colorsys
-import json
 import os
 import sys
 import queue
@@ -9,6 +8,7 @@ import time
 from collections import deque
 from pathlib import Path
 
+import config_store
 import jobs
 from tuya_client import Tuya, command
 from tuya_devices import profile_key
@@ -55,18 +55,11 @@ def main():
     config = {'client_id': '', 'secret': '', 'device_id': DEVICE, 'led_on_start': False,
               'led_off_shutdown': False, 'pc_sync': False, 'other_sync': False,
               'region': '', 'last': {}}
-    try:
-        config.update(json.loads(config_path.read_text(encoding='utf-8')))
-    except (OSError, ValueError):
-        pass
-
     def tuya_ready():
         return all(config.get(k) for k in ('client_id', 'secret', 'device_id'))
 
     def save_config(data):
-        temp = config_path.with_suffix('.tmp')
-        temp.write_text(json.dumps(data, indent=2), encoding='utf-8')
-        temp.replace(config_path)
+        config_store.save(config_path, data)
 
     def store():
         """Guarda a configuração; sem disco, o app segue com o que está na memória."""
@@ -81,6 +74,8 @@ def main():
                 f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + message + '\n')
         except OSError:
             pass
+
+    config.update(config_store.load(config_path, log))
 
     def shutdown_off():
         if config.get('pc_sync'):

@@ -1,0 +1,32 @@
+"""Leitura e gravação da configuração do app."""
+import json
+
+DAMAGED = 'config-danificada.json'
+
+
+def load(path, log):
+    """Configuração salva, ou {} se não houver. Um arquivo ilegível é guardado ao lado:
+    sem isso, a próxima gravação apagaria as chaves de vez."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return {}
+    try:
+        saved = json.loads(data.decode('utf-8'))
+        if isinstance(saved, dict):
+            return saved
+        problem = 'conteúdo inesperado'
+    except ValueError as exc:
+        problem = type(exc).__name__
+    try:
+        path.replace(path.with_name(DAMAGED))
+        log(f'Configuração ilegível ({problem}); cópia guardada em {DAMAGED}.')
+    except OSError as exc:
+        log(f'Configuração ilegível ({problem}); não foi possível guardar a cópia: {exc}')
+    return {}
+
+
+def save(path, data):
+    temp = path.with_suffix('.tmp')
+    temp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    temp.replace(path)

@@ -301,6 +301,31 @@ class PhoneTests(AppTest):
         run(scenario, {**TUYA, 'phone_on': True, 'phone_host': '127.0.0.1'})
 
 
+class ConfigTests(AppTest):
+    def test_damaged_file_is_kept_and_the_app_opens(self):
+        for damaged in ('{"client_id": "id", "secr', '["lista"]', '\0\0\0'):
+            with self.subTest(damaged):
+                def prepare(app, text=damaged):
+                    app.path.write_text(text, encoding='utf-8')
+
+                def scenario(app, text=damaged):
+                    yield lambda: app.window('Configuração Tuya')
+                    copy = app.path.with_name('config-danificada.json')
+                    self.assertEqual(copy.read_text(encoding='utf-8'), text)
+                    self.assertIn('Configuração ilegível', app.log)
+                run(scenario, prepare=prepare)
+
+    def test_disk_full_does_not_stop_the_app(self):
+        def scenario(app):
+            from unittest.mock import patch
+            yield 0.1
+            with patch('pathlib.Path.write_text', side_effect=OSError('disco cheio')):
+                app.apply()
+                yield app.said('Aplicado: fita')
+            self.assertEqual(len(app.sent), 1)
+        run(scenario, TUYA)
+
+
 class StartupTests(AppTest):
     def test_windows_startup_turns_everything_on(self):
         calls = []
