@@ -38,6 +38,23 @@ class ConfigStoreTests(unittest.TestCase):
         config_store.save(self.path, {'versao': 2})
         self.assertEqual(json.loads(self.path.read_text(encoding='utf-8')), {'versao': 2})
 
+    def test_waits_to_read_a_file_locked_by_another_program(self):
+        config_store.save(self.path, {'secret': 'chave'})
+        content = self.path.read_bytes()
+        with patch.object(Path, 'read_bytes', side_effect=[PermissionError, PermissionError, content]), \
+                patch('config_store.time.sleep'):
+            self.assertEqual(config_store.load(self.path, Mock()), {'secret': 'chave'})
+
+    def test_a_file_that_stays_locked_is_kept_aside(self):
+        # Começar vazio sem guardar a cópia faria a próxima gravação apagar as chaves.
+        config_store.save(self.path, {'secret': 'chave'})
+        log = Mock()
+        with patch.object(Path, 'read_bytes', side_effect=PermissionError), patch('config_store.time.sleep'):
+            self.assertEqual(config_store.load(self.path, log), {})
+        log.assert_called_once()
+        copy = self.path.with_name(config_store.DAMAGED)
+        self.assertEqual(json.loads(copy.read_text(encoding='utf-8')), {'secret': 'chave'})
+
     def test_gives_up_and_keeps_the_previous_file(self):
         config_store.save(self.path, {'versao': 1})
         with patch.object(Path, 'replace', side_effect=PermissionError), patch('config_store.time.sleep'):

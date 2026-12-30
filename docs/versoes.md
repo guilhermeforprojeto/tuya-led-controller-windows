@@ -5,7 +5,7 @@ O [guia completo](guia-completo.md) apresenta o catálogo dos 37 efeitos, compat
 ## 24/12/2026 — Configuração protegida e código dividido
 
 - **Configuração danificada:** se o arquivo não puder ser lido, o app guarda uma cópia em `config-danificada.json` antes de criar outro. Antes, as chaves eram perdidas.
-- **Arquivo em uso:** quando um antivírus ou backup está lendo a configuração, o app espera um instante e tenta de novo, em vez de perder a mudança.
+- **Arquivo em uso:** quando um antivírus ou backup está lendo a configuração, o app espera um instante e tenta de novo, em vez de perder a mudança. O mesmo vale para a leitura ao abrir: antes, ela podia começar vazia e apagar as chaves.
 - **Janela Configuração:** fechá-la logo após uma mudança não deixa mais um temporizador solto, que podia acionar outra tela.
 - **Código:** `controle_led.py` foi dividido em módulos por assunto. Os comandos e as telas não mudaram.
 
