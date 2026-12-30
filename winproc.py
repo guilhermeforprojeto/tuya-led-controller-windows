@@ -98,7 +98,7 @@ APPX_KEY = (r'Software\Classes\Local Settings\Software\Microsoft\Windows'
             r'\CurrentVersion\AppModel\Repository\Packages')
 
 
-MSI_INSTALL = re.compile(r'msiexec(\.exe)?\s+/[ix]\s*(\{[0-9a-f-]{36}\})', re.I)
+MSI_INSTALL = re.compile(r'msiexec(?:\.exe)?"?\s+/([ix])\s*(\{[0-9a-f-]{36}\})', re.I)
 
 
 def removal_command(uninstall, quiet='', key_name=''):
@@ -107,7 +107,10 @@ def removal_command(uninstall, quiet='', key_name=''):
     Vários instaladores registram "MsiExec /I{código}", que abre o reparo em vez
     de desinstalar; troca por /X. Prefere a versão silenciosa quando existe.
     """
-    if quiet:
+    repair = MSI_INSTALL.search(quiet or '')
+    if repair and repair.group(1).lower() == 'i':
+        uninstall = quiet
+    elif quiet:
         return quiet
     match = MSI_INSTALL.search(uninstall or '')
     if match:

@@ -16,11 +16,13 @@ The UI is in Portuguese. No prebuilt binary is included in the source package. T
 
 ## Requirements and limits
 
-- Windows 10/11 and a compatible Tuya RGB+CCT controller with standard commands.
+- Windows 10/11 and a Tuya light controller (RGB+CCT, RGB only or white only). The app reads the commands and ranges the controller reports; strip effects need `scene_data_v2`.
 - A valid Tuya Cloud project linked to your app account, with device control permission.
 - Internet access on both PC and controller.
-- This version uses **Western America** (`openapi.tuyaus.com`). Other regions require updating `ENDPOINT` in the code to match the [official endpoint list](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4).
+- All [Tuya data centers](https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4) are supported. Pick the one used by your project under **Data center do projeto** (default: Western America).
+- Other OpenRGB devices (GPU, keyboard, mouse, cooler) can be controlled in the **Outros** tab after enabling **Incluir placa de vídeo, teclado, mouse e outros**. Tabs for hardware the PC does not have stay hidden.
 - Credentials are stored as local plaintext in `%APPDATA%/ControleLED/config.json`. Never commit them.
+- Phone control: enable it under **Opções → Controlar pelo celular…** and scan the QR code on the same Wi-Fi. Off by default. Anyone with the code can control the LEDs; traffic is plain HTTP, so use trusted networks only. Tuya credentials never reach the phone.
 - Startup occurs after user login. Closing the window keeps the tray app running; **Sair** exits.
 - LED power-on at startup is optional. Disabled means no change to the existing LED state.
 - The **Memórias → Efeitos** menu includes eight fluid presets and three effects that react to the primary display, default audio output, or CPU/GPU temperature. Timed effects have a 0–100% speed slider. Temperature readings use LibreHardwareMonitor or the NVIDIA driver utility when available.
@@ -30,6 +32,8 @@ The UI is in Portuguese. No prebuilt binary is included in the source package. T
 - No Bluetooth, offline LAN control or Google Home API.
 - API access is subject to Tuya's quotas, expiry and commercial terms.
 
-Tests use mocks. Native Windows behavior and real application-to-device communication still require hardware validation. This is an independent project, not an official Tuya application.
+Tests open the whole app off screen with Tuya, OpenRGB and Windows prompts mocked, so they never reach real LEDs or the network. Native Windows behavior and real application-to-device communication still require hardware validation. This is an independent project, not an official Tuya application.
 
 By Guilherme Santana Santos · [System Bee Solutions](https://systembee.com.br/)
+
+Released under the [MIT License](LICENSE).

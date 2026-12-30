@@ -53,6 +53,6 @@ Antes do commit, confira que nenhum arquivo pessoal, Secret, token ou `config.js
 - Responda dúvidas e mantenha instalação, limitações e compatibilidade atualizadas.
 - Evite repetir palavras-chave sem contexto ou anunciar funções ainda não implementadas.
 
-Não foi escolhida uma licença de distribuição nesta preparação. Antes de divulgar como open source, decida quais permissões quer conceder e acrescente a licença correspondente. Um repositório público sem licença não concede automaticamente uma licença ampla de uso e redistribuição.
+O projeto é distribuído sob a [licença MIT](../LICENSE), adicionada em 06/12/2026. Ela permite usar, copiar, modificar e redistribuir o código, desde que o aviso de copyright e a licença acompanhem as cópias.
 
 Referências: [README](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes), [Topics](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/classifying-your-repository-with-topics), [Licenciamento](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository).

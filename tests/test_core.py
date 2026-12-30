@@ -2,7 +2,7 @@ import sys, json, unittest, hashlib, hmac
 from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from controle_led import Tuya, colour_value, make_headers, command
+from tuya_client import Tuya, colour_value, command, make_headers
 class Tests(unittest.TestCase):
  def test_rgb(self):
   self.assertEqual(json.loads(colour_value('#ff0000',50)), {'h':0,'s':1000,'v':500})

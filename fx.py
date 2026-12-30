@@ -401,8 +401,11 @@ def frame(sel, t, sticks=1, leds=LEDS_PER_STICK, inputs=None, palettes=None):
                 rgb = _hue(phase)
             elif effect == 'chase':
                 # Um cometa que percorre os pentes em ordem, com rastro.
-                head = phase * (sticks + 1) - 0.5
-                d = head - s
+                if sticks > 1 or leds == 1:
+                    d = phase * (sticks + 1) - 0.5 - s
+                else:  # um dispositivo só: o cometa percorre os LEDs dele
+                    size = max(1, leds * 0.15)
+                    d = (phase * (leds + 2.2 * size) - 0.5 * size - led) / size
                 k = 1.0 if -0.5 <= d <= 0.5 else max(0.0, 1 - (d - 0.5) / 1.2) if d > 0.5 else 0.0
                 rgb = _scale(colour, 0.06 + 0.94 * k)
             elif effect == 'flicker':

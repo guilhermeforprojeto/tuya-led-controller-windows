@@ -16,7 +16,8 @@ from palettes import FAVOURITES
 
 WIDTH = 372
 WHITES = [('0', 'Quente'), ('500', 'Neutro'), ('1000', 'Frio')]
-SCOPES = [('all', 'Geral'), ('strip', 'Fita'), ('board', 'Placa-mãe'), ('ram', 'Memórias')]
+SCOPES = [('all', 'Geral'), ('strip', 'Fita'), ('board', 'Placa-mãe'), ('ram', 'Memórias'),
+          ('other', 'Outros')]
 
 
 class SmallSwatches(Swatches):

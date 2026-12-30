@@ -7,13 +7,14 @@ Aqui ficam o catálogo desses programas, a detecção e as correções.
 """
 import base64
 import fnmatch
+import hashlib
 import os
 import re
-import subprocess
 from pathlib import Path
 
 OPENRGB_SERVICE = 'OpenRGB'
 SDK_PORT = 6742
+TAMPERED = 87  # saída do PowerShell quando o script foi trocado
 DISABLED = 4  # tipo de início "desativado" no Windows
 ASUS_HELPERS = {'armourysocketserver.exe', 'armouryhtmldebugserver.exe'}
 
@@ -253,12 +254,32 @@ def _run_elevated(file, params):
     return True
 
 
-def stop_now(findings, folder):
+def powershell():
     import win32api
-    executable = Path(win32api.GetSystemDirectory()) / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'
+    return str(Path(win32api.GetSystemDirectory()) / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe')
+
+
+def _encoded(script):
+    text = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+    return f'-NoProfile -NonInteractive -EncodedCommand {text}'
+
+
+def checked_script(path):
+    """Parâmetros que rodam o script só se ele ainda for o que o app gravou: a pasta é
+    da conta comum, e outro programa poderia trocá-lo antes da permissão de administrador."""
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return _encoded(
+        f'$bytes = [IO.File]::ReadAllBytes({_ps_quote(path)}); '
+        '$hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create()'
+        ".ComputeHash($bytes)).Replace('-', ''); "
+        f"if ($hash -ne '{digest}') {{ exit {TAMPERED} }}; "
+        '$text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF); '
+        '& ([scriptblock]::Create($text))')
+
+
+def stop_now(findings, folder):
     script = stop_script(findings, Path(folder) / 'backup-inicializar')
-    encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
-    if not _run_elevated(str(executable), f'-NoProfile -NonInteractive -EncodedCommand {encoded}'):
+    if not _run_elevated(powershell(), _encoded(script)):
         return False
     keys = {f['key'] for f in findings}
     remaining = [f['name'] for f in stoppable(find_conflicts()) if f['key'] in keys]
@@ -300,8 +321,7 @@ def remove_programs(commands, folder, findings=()):
     script = folder / 'remover-programas-rgb.ps1'
     script.write_text(remove_script(commands, findings, folder / 'backup-inicializar',
                                     folder / 'remocao.log'), encoding='utf-8-sig')
-    return _run_elevated('powershell.exe',
-                         f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}"')
+    return _run_elevated(powershell(), checked_script(script))
 
 
 def open_apps_settings():
